@@ -86,16 +86,16 @@ VENUE_LIST = [
 
 def make_official_session() -> requests.Session:
     retry = Retry(
-        total=1,
-        connect=1,
-        read=1,
-        status=1,
-        backoff_factor=0.2,
-        status_forcelist=(502, 503, 504),
+        total=2,
+        connect=2,
+        read=2,
+        status=2,
+        backoff_factor=0.35,
+        status_forcelist=(429, 500, 502, 503, 504),
         allowed_methods=frozenset({"GET"}),
     )
     session = requests.Session()
-    adapter = HTTPAdapter(max_retries=retry)
+    adapter = HTTPAdapter(pool_connections=6, pool_maxsize=6, max_retries=retry)
     session.mount("https://", adapter)
     session.headers.update(HEADERS)
     return session
@@ -240,22 +240,31 @@ def detect_race_day_from_soup(soup: BeautifulSoup) -> tuple[int, str]:
     return 4, "4日目"
 
 
-def _parallel_fetch_urls(urls: dict[str, str], timeout=(3, 6)) -> dict[str, tuple[int, str]]:
-    """複数URLをスレッド並列で高速取得"""
+def _parallel_fetch_urls(urls: dict[str, str], timeout=(6, 15), primary_key: str = "") -> dict[str, tuple[int, str]]:
+    """共有Keep-Aliveセッションで並列高速取得（失敗時は主ページのみ自動リトライ）"""
+    session = make_official_session()
+
     def _one(kv):
         k, u = kv
         try:
-            s = make_official_session()
-            r = s.get(u, timeout=timeout)
+            r = session.get(u, timeout=timeout)
             r.encoding = "utf-8"
             return k, (r.status_code, r.text)
         except Exception as e:
-            return k, (0, str(e))
+            return k, (0, f"{type(e).__name__}: {e}")
 
     out = {}
-    with ThreadPoolExecutor(max_workers=max(1, len(urls))) as ex:
+    with ThreadPoolExecutor(max_workers=min(3, max(1, len(urls)))) as ex:
         for k, res in ex.map(_one, urls.items()):
             out[k] = res
+
+    if primary_key and primary_key in urls and out.get(primary_key, (0, ""))[0] != 200:
+        try:
+            r = make_official_session().get(urls[primary_key], timeout=(8, 18))
+            r.encoding = "utf-8"
+            out[primary_key] = (r.status_code, r.text)
+        except Exception as e:
+            out[primary_key] = (0, f"{type(e).__name__}: {e}")
     return out
 
 
@@ -301,7 +310,6 @@ def estimate_course_attack_rates(boat_no: int, win_rate: float, bi_rate: float, 
     return sashi_r, makuri_r, ms_r, wait_r
 
 
-@st.cache_data(ttl=60, show_spinner=False)
 def fetch_race_data_from_official(hd: str, jcd: str, rno: int) -> dict:
     racelist_url = f"https://www.boatrace.jp/owpc/pc/race/racelist?rno={rno}&jcd={jcd}&hd={hd}"
     beforeinfo_url = f"https://www.boatrace.jp/owpc/pc/race/beforeinfo?rno={rno}&jcd={jcd}&hd={hd}"
@@ -335,11 +343,13 @@ def fetch_race_data_from_official(hd: str, jcd: str, rno: int) -> dict:
         odds_url = f"https://www.boatrace.jp/owpc/pc/race/odds3t?rno={rno}&jcd={jcd}&hd={hd}"
         fetched_pages = _parallel_fetch_urls(
             {"racelist": racelist_url, "beforeinfo": beforeinfo_url, "odds3t": odds_url},
-            timeout=(3, 7),
+            timeout=(6, 15),
+            primary_key="racelist",
         )
         list_status, list_text = fetched_pages.get("racelist", (0, ""))
         if list_status != 200:
-            return {"status": "error", "message": f"⚠️ 出走表の取得に失敗しました (HTTP {list_status})"}
+            err_detail = f"HTTP {list_status}" if list_status else f"通信タイムアウト/接続エラー: {list_text[:120]}"
+            return {"status": "error", "message": f"⚠️ 出走表の取得に失敗しました ({err_detail})。もう一度押すと再取得できます。"}
         class _FastResp:
             def __init__(self, status_code, text):
                 self.status_code = status_code
@@ -630,7 +640,6 @@ def fetch_race_data_from_official(hd: str, jcd: str, rno: int) -> dict:
 # 全バージョンの機能を統合した HTML/CSS/JS テンプレート
 # ---------------------------------------------------------
 
-@st.cache_data(ttl=60, show_spinner=False)
 def fetch_race_result_for_review(hd: str, jcd: str, rno: int) -> dict:
     """BOAT RACE公式(raceresult + beforeinfo)からサーバー直結で確定結果・配当・本番ST・展示情報を取得"""
     venue_map = dict(VENUE_LIST)
@@ -652,10 +661,11 @@ def fetch_race_result_for_review(hd: str, jcd: str, rno: int) -> dict:
         for b in range(1, 7)
     }
 
-    fetched_rev = _parallel_fetch_urls({"raceresult": res_url, "beforeinfo": bef_url}, timeout=(3, 7))
+    fetched_rev = _parallel_fetch_urls({"raceresult": res_url, "beforeinfo": bef_url}, timeout=(6, 15), primary_key="raceresult")
     r_status, r_text = fetched_rev.get("raceresult", (0, ""))
     if r_status != 200:
-        return {"status": "error", "message": f"⚠️ 公式結果ページの取得に失敗しました (HTTP {r_status})"}
+        err_detail = f"HTTP {r_status}" if r_status else f"通信タイムアウト/接続エラー: {r_text[:120]}"
+        return {"status": "error", "message": f"⚠️ 公式結果ページの取得に失敗しました ({err_detail})。もう一度押すと再取得できます。"}
 
     soup_res = BeautifulSoup(r_text, "html.parser")
     full_text = normalize_text(soup_res.get_text(" ", strip=True))
