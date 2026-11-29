@@ -1321,8 +1321,11 @@ ULTIMATE_HTML_TEMPLATE = r"""<!doctype html>
         <section class="lg:col-span-5 space-y-3">
           <!-- 🏁 AI最終ジャッジ（イン逃げ vs 非イン逆転 をはっきり断言） -->
           <div id="decisiveVerdictCard" class="bg-slate-900 border-2 border-sky-500/60 rounded-xl p-3.5 space-y-2 shadow-lg">
-            <div class="flex items-center justify-between gap-2">
-              <span class="text-[10px] font-black tracking-wider uppercase px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-400/40">🏁 AI最終ジャッジ</span>
+            <div class="flex flex-wrap items-center justify-between gap-1.5">
+              <div class="flex items-center gap-1.5">
+                <span class="text-[10px] font-black tracking-wider uppercase px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-400/40">🏁 AI最終ジャッジ</span>
+                <span id="verdictSlitBadge" class="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-800 text-teal-300 border border-teal-500/40">スリット解析中</span>
+              </div>
               <span id="verdictConfidenceBadge" class="text-[11px] font-mono font-bold text-slate-300">解析中...</span>
             </div>
             <div id="verdictHeadline" class="text-base font-black text-white leading-snug">計算中...</div>
@@ -3518,7 +3521,33 @@ const UIManager = {
         renderCourseTacticsGrid();
         renderCourseAttackMatrix(courseEval);
         renderSlitMap(courseEval, kadoCourse);
-        const kimariteStats = renderKimariteBars(courseEval);
+        const slitFormation = analyzeSlitFormation(courseEval, kadoCourse);
+        // スリット隊形によるスコア補正（揃えばイン逃げ優位、凹み/センター覗きで非イン優位）
+        if (slitFormation.type === "flat") {
+          courseEval[1].firstScore += 14;
+          if (courseEval[2]) courseEval[2].placeScore += 6;
+        } else if (slitFormation.type === "in_lead") {
+          courseEval[1].firstScore += 16;
+        } else if (slitFormation.type === "c2_wall_collapse") {
+          courseEval[1].firstScore -= 9;
+          if (courseEval[3]) courseEval[3].firstScore += 14;
+          if (courseEval[4]) courseEval[4].placeScore += 8;
+        } else if (slitFormation.type === "center_protrude") {
+          courseEval[1].firstScore -= 10;
+          const atkC = slitFormation.attackerCourse || kadoCourse;
+          if (courseEval[atkC]) courseEval[atkC].firstScore += 12;
+          if (courseEval[atkC + 1]) courseEval[atkC + 1].placeScore += 10;
+        } else if (slitFormation.type === "c1_late") {
+          courseEval[1].firstScore -= 18;
+          const bestNonIn = [2, 3, 4].map(c => courseEval[c]).sort((a, b) => a.expectedSt - b.expectedSt)[0];
+          if (bestNonIn) bestNonIn.firstScore += 12;
+        } else if (slitFormation.type === "outer_dash") {
+          courseEval[1].firstScore -= 8;
+          for (let c = kadoCourse; c <= 6; c++) {
+            if (courseEval[c]) { courseEval[c].firstScore += 7; courseEval[c].placeScore += 6; }
+          }
+        }
+        const kimariteStats = renderKimariteBars(courseEval, slitFormation);
         drawSlitCanvas(courseEval, kadoCourse, venue, raceNo, raceGrade, windDir, windSpeed);
         drawFirstMarkCanvas(courseEval, kadoCourse, venue, raceNo, raceGrade, windDir, windSpeed, kimariteStats);
         renderScoreTable(courseEval);
@@ -3973,27 +4002,121 @@ const UIManager = {
         showImageToast("💾 スリット＋1マーク合体PNG画像をダウンロードしました！");
       }
 
-      function renderKimariteBars(courseEval) {
+      function analyzeSlitFormation(courseEval, kadoCourse = 4) {
+        const st = {};
+        for (let c = 1; c <= 6; c++) {
+          st[c] = Number.isFinite(courseEval[c]?.expectedSt) ? courseEval[c].expectedSt : 0.15;
+        }
+        const inner4 = [st[1], st[2], st[3], st[4]];
+        const innerSpread = Math.max(...inner4) - Math.min(...inner4);
+        const minRival24 = Math.min(st[2], st[3], st[4]);
+        const slowCourses = [];
+        const dashCourses = [];
+        for (let c = 1; c <= 6; c++) {
+          if (c < kadoCourse) slowCourses.push(st[c]);
+          else dashCourses.push(st[c]);
+        }
+        const slowAvg = slowCourses.reduce((a, b) => a + b, 0) / Math.max(1, slowCourses.length);
+        const dashAvg = dashCourses.reduce((a, b) => a + b, 0) / Math.max(1, dashCourses.length);
+
+        // 1. イン凹み（1Cが2〜4C最速より0.03以上遅れ）
+        if (st[1] - minRival24 >= 0.03) {
+          return {
+            type: "c1_late",
+            label: "⚠️ イン凹みスリット（非イン逆転濃厚）",
+            shortNote: "1コースがスリット後手でイン先マイ困難",
+            inProbAdj: -18,
+            attackerCourse: [2, 3, 4].sort((a, b) => st[a] - st[b])[0]
+          };
+        }
+        // 2. 2コース凹み・壁崩壊（2Cが1Cより0.035以上遅れ＆3Cが2Cより0.025以上先行）
+        if (st[2] - st[1] >= 0.035 && st[2] - st[3] >= 0.025) {
+          return {
+            type: "c2_wall_collapse",
+            label: "💥 2C凹み・壁崩壊スリット（3C攻め絶好）",
+            shortNote: "2コース壁が機能せず3コースに絶好の攻め間隙",
+            inProbAdj: -13,
+            attackerCourse: 3
+          };
+        }
+        // 3. センター覗き（3C or カド艇が内隣より0.025以上先行 かつ 1Cより0.015以上早い）
+        for (const c of [kadoCourse, 3]) {
+          if (c >= 3 && c <= 5 && (st[c - 1] - st[c] >= 0.025) && (st[1] - st[c] >= 0.015)) {
+            return {
+              type: "center_protrude",
+              label: `⚡ ${c}C覗きスリット（センター攻め優位）`,
+              shortNote: `${c}コースがスリット先行し1M主導権を握る隊形`,
+              inProbAdj: -12,
+              attackerCourse: c
+            };
+          }
+        }
+        // 4. ダッシュ勢一気先行（ダッシュ平均がスロー平均より0.025以上早い）
+        if (slowAvg - dashAvg >= 0.025) {
+          return {
+            type: "outer_dash",
+            label: "🌊 ダッシュ先行スリット（外枠攻め優位）",
+            shortNote: "ダッシュ勢が勢いよく覗き、外からの一撃・連動が効く隊形",
+            inProbAdj: -10,
+            attackerCourse: kadoCourse
+          };
+        }
+        // 5. イン先制スリット（1Cが2〜4C最速より0.015以上先行）
+        if (minRival24 - st[1] >= 0.015) {
+          return {
+            type: "in_lead",
+            label: "🚀 イン先制スリット（1C先マイ濃厚）",
+            shortNote: "1コースがトップスタート級で他艇を寄せ付けず先マイ",
+            inProbAdj: +14,
+            attackerCourse: 1
+          };
+        }
+        // 6. 横一線・揃ったスリット（内4艇の差が0.03以内 かつ ダッシュの飛び出しなし）
+        if (innerSpread <= 0.03 && (st[1] - Math.min(st[4], st[5]) < 0.025)) {
+          return {
+            type: "flat",
+            label: "📏 横一線スリット（揃い→イン逃げ優位）",
+            shortNote: "スリットが横一線に揃う想定のため、セオリー通り1コース先マイが圧倒的優位",
+            inProbAdj: +11,
+            attackerCourse: 1
+          };
+        }
+        return {
+          type: "balanced",
+          label: "⚖️ 標準スリット（1M技量＆機力勝負）",
+          shortNote: "極端な凹凸はなく、コース実績と1Mターン力勝負の隊形",
+          inProbAdj: 0,
+          attackerCourse: 1
+        };
+      }
+
+      function renderKimariteBars(courseEval, slitFormation = null) {
         const arr = Object.values(courseEval);
         const c1 = courseEval[1];
         const c2 = courseEval[2];
+        const c1St = Number.isFinite(c1.expectedSt) ? c1.expectedSt : 0.14;
+        const c2St = Number.isFinite(c2.expectedSt) ? c2.expectedSt : 0.15;
         const nonInArr = arr.filter(x => x.courseNo >= 2);
         const topRival = [...nonInArr].sort((a, b) => b.firstScore - a.firstScore)[0] || c2;
+        const topRivalSt = Number.isFinite(topRival.expectedSt) ? topRival.expectedSt : 0.15;
 
         let inProb = Number(c1.effCourseWin || 55);
-        inProb += (c1.firstScore - topRival.firstScore) * 0.48;
-        const fastestRivalSt = Math.min(...arr.filter(x => x.courseNo >= 2 && x.courseNo <= 5).map(x => x.baseSt));
-        inProb += (fastestRivalSt - c1.baseSt) * 320;
-        if (c2.attackType === "hekomi" || c2.baseSt - c1.baseSt >= 0.04) inProb -= 14;
-        else if (c2.baseSt <= c1.baseSt + 0.02 && c2.attackType === "sashi") inProb += 5;
-        if (c1.attackType === "hekomi") inProb -= 26;
+        inProb += (c1.firstScore - topRival.firstScore) * 0.42;
+        const fastestRivalSt = Math.min(...arr.filter(x => x.courseNo >= 2 && x.courseNo <= 5).map(x => Number.isFinite(x.expectedSt) ? x.expectedSt : 0.15));
+        inProb += (fastestRivalSt - c1St) * 260;
+        if (slitFormation && Number.isFinite(slitFormation.inProbAdj)) {
+          inProb += slitFormation.inProbAdj;
+        }
+        if (c2.attackType === "hekomi" || c2St - c1St >= 0.04) inProb -= 12;
+        else if (c2St <= c1St + 0.02 && c2.attackType === "sashi") inProb += 4;
+        if (c1.attackType === "hekomi") inProb -= 24;
         if (c1.b.fCount >= 1) inProb -= 10 * c1.b.fCount;
         if (nonInArr.some(x => ["makuri", "makuri_nosqueeze", "makurisashi", "sashi"].includes(x.b.manualTactic))) {
           inProb -= 16;
         }
         if (c1.b.manualTactic === "nige") inProb += 18;
 
-        const inEscapePct = Math.max(12, Math.min(88, Math.round(inProb)));
+        const inEscapePct = Math.max(12, Math.min(88, Math.round(Number.isFinite(inProb) ? inProb : 55)));
         const nonInPct = 100 - inEscapePct;
 
         const rawSashi = Math.max(4, nonInArr.reduce((s, x) => s + (x.attackType === "sashi" ? x.firstScore * 0.55 : x.effSashiRate * 1.4), 0));
@@ -4036,11 +4159,19 @@ const UIManager = {
         const headEl = document.getElementById("verdictHeadline");
         const reasonEl = document.getElementById("verdictReason");
         const confEl = document.getElementById("verdictConfidenceBadge");
+        const slitBadgeEl = document.getElementById("verdictSlitBadge");
         const barIn = document.getElementById("verdictBarIn");
         const barNon = document.getElementById("verdictBarNonIn");
         const pctInEl = document.getElementById("verdictPctIn");
         const pctNonEl = document.getElementById("verdictPctNonIn");
 
+        if (slitBadgeEl && slitFormation) {
+          slitBadgeEl.textContent = slitFormation.label;
+        }
+
+        const c1StTxt = `.${Math.round(c1St * 100).toString().padStart(2, "0")}`;
+        const rivStTxt = `.${Math.round(topRivalSt * 100).toString().padStart(2, "0")}`;
+        const slitNote = slitFormation ? `【${slitFormation.shortNote}】` : "";
         const rivalAtkName = topRival.attackType === "makuri" ? "絞りまくり"
           : topRival.attackType === "makuri_nosqueeze" ? "ツケマイ・外マイ"
           : topRival.attackType === "makurisashi" ? "まくり差し"
@@ -4051,17 +4182,17 @@ const UIManager = {
           if (inEscapePct >= 62) {
             cardEl.className = "bg-slate-900 border-2 border-sky-400/70 rounded-xl p-3.5 space-y-2 shadow-lg";
             headEl.innerHTML = `<span class="text-sky-300">🟦 結論：${c1.boatId}号艇（${c1.b.name}）のイン逃げ信頼</span>`;
-            reasonEl.textContent = `1号艇の予測ST(.${Math.round(c1.baseSt*100).toString().padStart(2,"0")})と先マイ力が優勢。2コース${c2.boatId}号艇も壁として機能する見立てのため「1頭固定」で素直に勝負できます。`;
+            reasonEl.textContent = `${slitNote} 1号艇の想定ST(${c1StTxt})と先マイ力が優勢で、2コース${c2.boatId}号艇も壁として機能する見立てのため「1頭固定」で素直に勝負できます。`;
             if (confEl) confEl.textContent = `信頼度：高（イン逃げ ${inEscapePct}%）`;
           } else if (inEscapePct >= 53) {
             cardEl.className = "bg-slate-900 border-2 border-amber-400/70 rounded-xl p-3.5 space-y-2 shadow-lg";
             headEl.innerHTML = `<span class="text-sky-200">🟦 結論：イン逃げ本線</span> <span class="text-amber-300 text-sm">（対抗：${topRival.boatId}号艇の${rivalAtkName}）</span>`;
-            reasonEl.textContent = `1号艇(${c1.b.name} / 予測ST.${Math.round(c1.baseSt*100).toString().padStart(2,"0")})がやや優勢ですが、${topRival.courseNo}コース${topRival.boatId}号艇(${topRival.b.name} / 予測ST.${Math.round(topRival.baseSt*100).toString().padStart(2,"0")})の${rivalAtkName}が逆転の筆頭候補です。`;
+            reasonEl.textContent = `${slitNote} 1号艇(${c1.b.name} / 想定ST${c1StTxt})がやや優勢ですが、${topRival.courseNo}コース${topRival.boatId}号艇(${topRival.b.name} / 想定ST${rivStTxt})の${rivalAtkName}が逆転の筆頭候補です。`;
             if (confEl) confEl.textContent = `信頼度：中（イン逃げ ${inEscapePct}%）`;
           } else {
             cardEl.className = "bg-slate-900 border-2 border-rose-500/80 rounded-xl p-3.5 space-y-2 shadow-lg";
             headEl.innerHTML = `<span class="text-rose-400">🟥 結論：インは逃げない！${topRival.boatId}号艇（${topRival.b.name}）の「${rivalAtkName}」本命</span>`;
-            reasonEl.textContent = `1号艇の予測ST(.${Math.round(c1.baseSt*100).toString().padStart(2,"0")})・壁状況に不安あり。${topRival.courseNo}コース${topRival.boatId}号艇(予測ST.${Math.round(topRival.baseSt*100).toString().padStart(2,"0")})が1Mを制してインを破る展開を本線に推奨します。`;
+            reasonEl.textContent = `${slitNote} 1号艇の想定ST(${c1StTxt})・壁状況に不安あり。${topRival.courseNo}コース${topRival.boatId}号艇(想定ST${rivStTxt})が1Mを制してインを破る展開を本線に推奨します。`;
             if (confEl) confEl.textContent = `波乱ジャッジ（非イン ${nonInPct}%）`;
           }
         }
@@ -4070,15 +4201,13 @@ const UIManager = {
         if (pctInEl) pctInEl.textContent = `🟦 イン逃げ ${inEscapePct}%`;
         if (pctNonEl) pctNonEl.textContent = `🟥 非イン逆転 ${nonInPct}%`;
 
-        return { inEscapePct, nonInPct, items };
+        return { inEscapePct, nonInPct, items, slitFormation };
       }
-
 
       function renderScoreTable(courseEval) {
         const tbody = document.getElementById("scoreTableBody");
         if (!tbody) return;
         const arr = Object.values(courseEval);
-        // 統合1着率と統合3連対率をソフトマックスで算出
         const maxFirst = Math.max(...arr.map(x => x.firstScore));
         const expFirst = arr.map(x => Math.exp((x.firstScore - maxFirst) / 14));
         const sumFirst = expFirst.reduce((a, b) => a + b, 0) || 1;
@@ -4095,11 +4224,13 @@ const UIManager = {
 
         tbody.innerHTML = rows.map(({ obj, winPct, triPct }, idx) => {
           const b = obj.b;
-          const mScore = Number(obj.compositeMotorScore ?? b.motorBi ?? 35);
+          const mScore = Number(obj.motorComposite ?? b.motorBi ?? 35);
           const mRank = mScore >= 72 ? "S" : mScore >= 58 ? "A" : mScore >= 44 ? "B" : "C";
           const mCls = mRank === "S" ? "bg-amber-400 text-slate-950" : mRank === "A" ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40" : "bg-slate-800 text-slate-300";
-          const exStStr = Number.isFinite(b.seriesSt) ? `.${Math.round(b.seriesSt * 100).toString().padStart(2, "0")}` : "-";
-          const predStStr = `.${Math.round(obj.baseSt * 100).toString().padStart(2, "0")}`;
+          const exStVal = Number.isFinite(b.seriesSt) ? b.seriesSt : (Number.isFinite(b.avgSt) ? b.avgSt : 0.15);
+          const predStVal = Number.isFinite(obj.expectedSt) ? obj.expectedSt : exStVal;
+          const exStStr = `.${Math.round(exStVal * 100).toString().padStart(2, "0")}`;
+          const predStStr = `.${Math.round(predStVal * 100).toString().padStart(2, "0")}`;
           const isManual = b.manualTactic && b.manualTactic !== "auto";
           const rankIcon = idx === 0 ? "🥇" : idx === 1 ? "🥈" : idx === 2 ? "🥉" : "";
           return `
@@ -4128,7 +4259,6 @@ const UIManager = {
           `;
         }).join("");
       }
-
 
       function generateNarrativeAndBets(courseEval, venue, raceNo, raceGrade, g1Active, windDir, windSpeed, wave, tide, kadoCourse, deepIn, kadoMakuriTrigger, manualNotes, kimariteStats, couplingNotes = []) {
         const arr = Object.values(courseEval);
