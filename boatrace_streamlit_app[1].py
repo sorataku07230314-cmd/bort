@@ -4073,6 +4073,63 @@ const UIManager = {
         return { inEscapePct, nonInPct, items };
       }
 
+
+      function renderScoreTable(courseEval) {
+        const tbody = document.getElementById("scoreTableBody");
+        if (!tbody) return;
+        const arr = Object.values(courseEval);
+        // 統合1着率と統合3連対率をソフトマックスで算出
+        const maxFirst = Math.max(...arr.map(x => x.firstScore));
+        const expFirst = arr.map(x => Math.exp((x.firstScore - maxFirst) / 14));
+        const sumFirst = expFirst.reduce((a, b) => a + b, 0) || 1;
+
+        const maxPlace = Math.max(...arr.map(x => x.placeScore));
+        const expPlace = arr.map(x => Math.exp((x.placeScore - maxPlace) / 16));
+        const sumPlace = expPlace.reduce((a, b) => a + b, 0) || 1;
+
+        const rows = arr.map((obj, i) => {
+          const winPct = Math.round((expFirst[i] / sumFirst) * 1000) / 10;
+          const triPct = Math.min(96.0, Math.round((expPlace[i] / sumPlace) * 3000) / 10);
+          return { obj, winPct, triPct };
+        }).sort((a, b) => b.obj.firstScore - a.obj.firstScore);
+
+        tbody.innerHTML = rows.map(({ obj, winPct, triPct }, idx) => {
+          const b = obj.b;
+          const mScore = Number(obj.compositeMotorScore ?? b.motorBi ?? 35);
+          const mRank = mScore >= 72 ? "S" : mScore >= 58 ? "A" : mScore >= 44 ? "B" : "C";
+          const mCls = mRank === "S" ? "bg-amber-400 text-slate-950" : mRank === "A" ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40" : "bg-slate-800 text-slate-300";
+          const exStStr = Number.isFinite(b.seriesSt) ? `.${Math.round(b.seriesSt * 100).toString().padStart(2, "0")}` : "-";
+          const predStStr = `.${Math.round(obj.baseSt * 100).toString().padStart(2, "0")}`;
+          const isManual = b.manualTactic && b.manualTactic !== "auto";
+          const rankIcon = idx === 0 ? "🥇" : idx === 1 ? "🥈" : idx === 2 ? "🥉" : "";
+          return `
+            <tr class="${idx === 0 ? "bg-sky-950/30" : ""}">
+              <td class="py-1.5 font-mono font-bold ${obj.isKado ? "text-rose-400" : "text-slate-300"}">${obj.courseNo}C${obj.isKado ? "角" : ""}</td>
+              <td class="py-1.5">
+                <div class="flex items-center gap-1.5">
+                  <span class="boat-${obj.boatId} w-4 h-4 rounded text-[10px] font-black flex items-center justify-center shrink-0">${obj.boatId}</span>
+                  <span class="font-bold text-white truncate max-w-[82px]">${rankIcon}${b.name}</span>
+                </div>
+              </td>
+              <td class="py-1.5 text-center">
+                <span class="${mCls} text-[10px] font-black px-1.5 py-0.5 rounded">${mRank}</span>
+                <span class="text-[10px] font-mono text-slate-400 ml-0.5">${Number(b.exTime || 6.80).toFixed(2)}</span>
+              </td>
+              <td class="py-1.5 text-right font-mono text-[10px]">
+                <span class="text-slate-400">${exStStr}</span>→<span class="font-bold text-teal-300">${predStStr}</span>
+              </td>
+              <td class="py-1.5 text-right font-mono font-black ${winPct >= 40 ? "text-sky-300" : winPct >= 18 ? "text-amber-300" : "text-slate-300"}">${winPct.toFixed(1)}%</td>
+              <td class="py-1.5 text-right font-mono text-slate-300">${triPct.toFixed(1)}%</td>
+              <td class="py-1.5 text-right font-mono font-bold text-white">${Math.round(obj.firstScore)}</td>
+              <td class="py-1.5 text-center">
+                <span class="text-[10px] px-1.5 py-0.5 rounded ${isManual ? "bg-pink-500/20 text-pink-300 border border-pink-500/40 font-bold" : "bg-slate-800 text-slate-200"}">${obj.roleText || "追走"}</span>
+              </td>
+            </tr>
+          `;
+        }).join("");
+      }
+
+
       function generateNarrativeAndBets(courseEval, venue, raceNo, raceGrade, g1Active, windDir, windSpeed, wave, tide, kadoCourse, deepIn, kadoMakuriTrigger, manualNotes, kimariteStats, couplingNotes = []) {
         const arr = Object.values(courseEval);
         const inObj = courseEval[1], c2Obj = courseEval[2], c3Obj = courseEval[3], c4Obj = courseEval[4];
