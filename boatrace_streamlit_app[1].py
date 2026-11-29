@@ -17,6 +17,7 @@
 4. [🏆 G1以上はG1限定成績のみ適用 ＆ 🟦イン逃げ vs 🟥イン逃げ以外の2パターン予想 ＆ 💰note/X収益化出力]
 """
 
+from concurrent.futures import ThreadPoolExecutor
 import datetime
 import json
 import os
@@ -85,11 +86,11 @@ VENUE_LIST = [
 
 def make_official_session() -> requests.Session:
     retry = Retry(
-        total=2,
-        connect=2,
-        read=2,
-        status=2,
-        backoff_factor=0.4,
+        total=1,
+        connect=1,
+        read=1,
+        status=1,
+        backoff_factor=0.2,
         status_forcelist=(502, 503, 504),
         allowed_methods=frozenset({"GET"}),
     )
@@ -168,24 +169,94 @@ def fetch_latest_odds_only(hd: str, jcd: str, rno: int) -> dict:
 
 
 def detect_race_grade_from_soup(soup: BeautifulSoup) -> tuple[str, str]:
-    """公式ページのヘッダークラス・タイトルからグレード(SG/PG1/G1/G2/G3/ippan)と大会名を抽出"""
+    """公式ページのヘッダークラス（大文字小文字両対応）・タイトルからグレード(SG/PG1/G1/G2/G3/ippan)と大会名を抽出"""
     heading = soup.select_one("div.heading2_title")
     title_text = ""
+    cls_lower = ""
     if heading:
         h2 = heading.select_one("h2")
         title_text = normalize_text(h2.get_text(" ", strip=True) if h2 else heading.get_text(" ", strip=True))
-        cls_list = " ".join(heading.get("class", []))
-        if "is-sg" in cls_list or "SG" in title_text:
-            return "SG", title_text
-        if "is-g1a" in cls_list or "PG1" in title_text or "プレミアムG1" in title_text:
-            return "PG1", title_text
-        if "is-g1b" in cls_list or re.search(r"\bG1\b|\bGI\b", title_text):
-            return "G1", title_text
-        if "is-g2" in cls_list or re.search(r"\bG2\b|\bGII\b", title_text):
-            return "G2", title_text
-        if "is-g3" in cls_list or re.search(r"\bG3\b|\bGIII\b", title_text):
-            return "G3", title_text
+        cls_lower = " ".join(heading.get("class", [])).lower()
+
+    sg_keywords = (
+        "クラシック", "オールスター", "グランドチャンピオン", "オーシャンカップ",
+        "メモリアル", "ダービー", "チャレンジカップ", "グランプリ"
+    )
+    pg1_keywords = (
+        "プレミアムg1", "マスターズチャンピオン", "レディースチャンピオン",
+        "ヤングダービー", "クイーンズクライマックス", "スピードクイーン", "バトルチャンピオントーナメント"
+    )
+    g1_keywords = ("周年記念", "地区選手権", "高松宮記念", "ダイヤモンドカップ", "太閤賞", "トーキョー・ベイ・カップ", "センプルカップ")
+    g3_keywords = ("オールレディース", "企業杯", "ウエスタンヤング", "イースタンヤング")
+
+    t_low = title_text.lower()
+    if "is-sg" in cls_lower or re.search(r"\bsg\b", t_low) or any(k in title_text for k in sg_keywords):
+        return "SG", title_text
+    if "is-g1a" in cls_lower or "is-pg1" in cls_lower or "pg1" in t_low or any(k in t_low or k in title_text for k in pg1_keywords):
+        return "PG1", title_text
+    if "is-g1b" in cls_lower or "is-g1" in cls_lower or re.search(r"\bg1\b|\bgi\b|g[1iⅠ]", t_low) or any(k in title_text for k in g1_keywords):
+        return "G1", title_text
+    if "is-g2" in cls_lower or re.search(r"\bg2\b|\bgii\b|g[2Ⅱ]", t_low) or "レディースオールスター" in title_text or "モーターボート大賞" in title_text:
+        return "G2", title_text
+    if "is-g3" in cls_lower or re.search(r"\bg3\b|\bgiii\b|g[3Ⅲ]", t_low) or any(k in title_text for k in g3_keywords):
+        return "G3", title_text
     return "ippan", title_text
+
+
+def detect_race_day_from_soup(soup: BeautifulSoup) -> tuple[int, str]:
+    """公式ページの開催日タブ(ul.tab2_tabs li.is-active2 等)から開催日目(1〜6)とラベル(初日〜最終日)を自動抽出"""
+    def parse_day_text(txt: str):
+        t = normalize_text(txt)
+        if "最終日" in t:
+            return 6, "最終日"
+        if "初日" in t:
+            return 1, "初日"
+        m = re.search(r"([1-7])日目", t)
+        if m:
+            d = int(m.group(1))
+            return min(6, max(1, d)), f"{d}日目"
+        return None
+
+    for sel in (
+        "ul.tab2_tabs li.is-active2",
+        "ul.tab2_tabs li.is-active",
+        "div.tab2 li.is-active2",
+        "div.tab2 li.is-active",
+        "span.tab2_inner",
+    ):
+        for el in soup.select(sel):
+            parsed = parse_day_text(el.get_text(" ", strip=True))
+            if parsed:
+                return parsed
+
+    header_txt = normalize_text(" ".join(el.get_text(" ", strip=True) for el in soup.select("div.heading2, h3.title16_titleDetail__add2020")))
+    parsed = parse_day_text(header_txt)
+    if parsed:
+        return parsed
+    if "優勝戦" in header_txt and "準優勝戦" not in header_txt:
+        return 6, "最終日"
+    if "準優勝戦" in header_txt:
+        return 5, "5日目"
+    return 4, "4日目"
+
+
+def _parallel_fetch_urls(urls: dict[str, str], timeout=(3, 6)) -> dict[str, tuple[int, str]]:
+    """複数URLをスレッド並列で高速取得"""
+    def _one(kv):
+        k, u = kv
+        try:
+            s = make_official_session()
+            r = s.get(u, timeout=timeout)
+            r.encoding = "utf-8"
+            return k, (r.status_code, r.text)
+        except Exception as e:
+            return k, (0, str(e))
+
+    out = {}
+    with ThreadPoolExecutor(max_workers=max(1, len(urls))) as ex:
+        for k, res in ex.map(_one, urls.items()):
+            out[k] = res
+    return out
 
 
 def estimate_g1_stats(boat_no: int, grade: str, win_rate: float, local_win: float, bi_rate: float, tri_rate: float, avg_st: float):
@@ -230,6 +301,7 @@ def estimate_course_attack_rates(boat_no: int, win_rate: float, bi_rate: float, 
     return sashi_r, makuri_r, ms_r, wait_r
 
 
+@st.cache_data(ttl=60, show_spinner=False)
 def fetch_race_data_from_official(hd: str, jcd: str, rno: int) -> dict:
     racelist_url = f"https://www.boatrace.jp/owpc/pc/race/racelist?rno={rno}&jcd={jcd}&hd={hd}"
     beforeinfo_url = f"https://www.boatrace.jp/owpc/pc/race/beforeinfo?rno={rno}&jcd={jcd}&hd={hd}"
@@ -242,6 +314,8 @@ def fetch_race_data_from_official(hd: str, jcd: str, rno: int) -> dict:
             "rno": rno,
             "raceGrade": "ippan",
             "raceTitle": "",
+            "raceDay": 4,
+            "raceDayLabel": "4日目",
             "beforeInfo": {
                 "pageLoaded": False,
                 "exhibitionTimeCount": 0,
@@ -258,14 +332,31 @@ def fetch_race_data_from_official(hd: str, jcd: str, rno: int) -> dict:
 
     try:
         session = make_official_session()
-        res_list = session.get(racelist_url, timeout=(5, 12))
-        res_list.raise_for_status()
-        res_list.encoding = "utf-8"
+        odds_url = f"https://www.boatrace.jp/owpc/pc/race/odds3t?rno={rno}&jcd={jcd}&hd={hd}"
+        fetched_pages = _parallel_fetch_urls(
+            {"racelist": racelist_url, "beforeinfo": beforeinfo_url, "odds3t": odds_url},
+            timeout=(3, 7),
+        )
+        list_status, list_text = fetched_pages.get("racelist", (0, ""))
+        if list_status != 200:
+            return {"status": "error", "message": f"⚠️ 出走表の取得に失敗しました (HTTP {list_status})"}
+        class _FastResp:
+            def __init__(self, status_code, text):
+                self.status_code = status_code
+                self.text = text
+                self.encoding = "utf-8"
+            def raise_for_status(self):
+                if self.status_code != 200:
+                    raise RuntimeError(f"HTTP {self.status_code}")
+        res_list = _FastResp(list_status, list_text)
         soup_list = BeautifulSoup(res_list.text, "html.parser")
 
         race_grade, race_title = detect_race_grade_from_soup(soup_list)
+        race_day, race_day_label = detect_race_day_from_soup(soup_list)
         data["meta"]["raceGrade"] = race_grade
         data["meta"]["raceTitle"] = race_title
+        data["meta"]["raceDay"] = race_day
+        data["meta"]["raceDayLabel"] = race_day_label
 
         tbodies = soup_list.select("div.table1 table tbody")
         boat_tbodies = [
@@ -393,9 +484,9 @@ def fetch_race_data_from_official(hd: str, jcd: str, rno: int) -> dict:
 
         # 2. 直前情報ページの取得
         try:
-            res_before = session.get(beforeinfo_url, timeout=(4, 12))
+            bef_status, bef_text = fetched_pages.get("beforeinfo", (0, ""))
+            res_before = _FastResp(bef_status, bef_text)
             res_before.raise_for_status()
-            res_before.encoding = "utf-8"
             soup_before = BeautifulSoup(res_before.text, "html.parser")
 
             ex_times = {}
@@ -489,9 +580,8 @@ def fetch_race_data_from_official(hd: str, jcd: str, rno: int) -> dict:
         data["odds3t"] = {}
         data["settledResult"] = None
         try:
-            odds_url = f"https://www.boatrace.jp/owpc/pc/race/odds3t?rno={rno}&jcd={jcd}&hd={hd}"
-            res_odds = session.get(odds_url, timeout=(4, 10))
-            res_odds.encoding = "utf-8"
+            odds_status, odds_text = fetched_pages.get("odds3t", (0, ""))
+            res_odds = _FastResp(odds_status, odds_text)
             soup_odds = BeautifulSoup(res_odds.text, "html.parser")
             odds_Cells = [normalize_text(td.get_text(strip=True)) for td in soup_odds.select("td.oddsPoint")]
             if len(odds_Cells) == 120:
@@ -513,8 +603,10 @@ def fetch_race_data_from_official(hd: str, jcd: str, rno: int) -> dict:
             pass
 
         try:
+            if data["odds3t"]:
+                raise StopIteration()
             rres_url = f"https://www.boatrace.jp/owpc/pc/race/raceresult?rno={rno}&jcd={jcd}&hd={hd}"
-            res_rres = session.get(rres_url, timeout=(4, 10))
+            res_rres = session.get(rres_url, timeout=(3, 6))
             res_rres.encoding = "utf-8"
             soup_rres = BeautifulSoup(res_rres.text, "html.parser")
             rres_txt = normalize_text(soup_rres.get_text(" ", strip=True))
@@ -538,6 +630,7 @@ def fetch_race_data_from_official(hd: str, jcd: str, rno: int) -> dict:
 # 全バージョンの機能を統合した HTML/CSS/JS テンプレート
 # ---------------------------------------------------------
 
+@st.cache_data(ttl=60, show_spinner=False)
 def fetch_race_result_for_review(hd: str, jcd: str, rno: int) -> dict:
     """BOAT RACE公式(raceresult + beforeinfo)からサーバー直結で確定結果・配当・本番ST・展示情報を取得"""
     venue_map = dict(VENUE_LIST)
@@ -559,26 +652,21 @@ def fetch_race_result_for_review(hd: str, jcd: str, rno: int) -> dict:
         for b in range(1, 7)
     }
 
-    try:
-        session = make_official_session()
-        res_r = session.get(res_url, timeout=(5, 12))
-        res_r.encoding = "utf-8"
-        if res_r.status_code != 200:
-            return {"status": "error", "message": f"⚠️ 公式結果ページの取得に失敗しました (HTTP {res_r.status_code})"}
-    except Exception as e:
-        return {"status": "error", "message": f"⚠️ BOAT RACE公式への接続に失敗しました: {e}"}
+    fetched_rev = _parallel_fetch_urls({"raceresult": res_url, "beforeinfo": bef_url}, timeout=(3, 7))
+    r_status, r_text = fetched_rev.get("raceresult", (0, ""))
+    if r_status != 200:
+        return {"status": "error", "message": f"⚠️ 公式結果ページの取得に失敗しました (HTTP {r_status})"}
 
-    soup_res = BeautifulSoup(res_r.text, "html.parser")
+    soup_res = BeautifulSoup(r_text, "html.parser")
     full_text = normalize_text(soup_res.get_text(" ", strip=True))
     if "データがありません" in full_text or "レース中止" in full_text:
         return {"status": "error", "message": f"⚠️ {hd} {venue_name} {rno}R は結果未確定・中止または非開催です。"}
 
-    # 直前情報(beforeinfo)から展示タイム・展示ST・選手名を取得
+    # 直前情報(beforeinfo)から展示タイム・展示ST・選手名を取得（並列取得済み）
     try:
-        res_b = session.get(bef_url, timeout=(4, 10))
-        res_b.encoding = "utf-8"
-        if res_b.status_code == 200:
-            soup_bef = BeautifulSoup(res_b.text, "html.parser")
+        b_status, b_text = fetched_rev.get("beforeinfo", (0, ""))
+        if b_status == 200:
+            soup_bef = BeautifulSoup(b_text, "html.parser")
             for tb in soup_bef.select("div.table1 table tbody.is-fs12"):
                 tr = tb.select_one("tr")
                 if not tr:
@@ -803,35 +891,14 @@ ULTIMATE_HTML_TEMPLATE = r"""<!doctype html>
         </div>
 
         <div class="flex flex-wrap items-center gap-1.5 text-xs">
-          <button onclick="document.getElementById('factorSelectBox').classList.toggle('hidden')" class="bg-indigo-600 hover:bg-indigo-500 text-white font-bold px-2.5 py-1 rounded shadow">
-            ✅ 適用データ選択(19項目)
-          </button>
-          <button onclick="document.getElementById('weightSliderBox').classList.toggle('hidden')" class="bg-sky-700 hover:bg-sky-600 text-white font-bold px-2.5 py-1 rounded shadow">
-            ⚙️ 重み付け調整(0〜200%)
-          </button>
-          <button onclick="applyLearnedFeedbackParams()" class="bg-amber-500 hover:bg-amber-400 text-slate-950 font-black px-2.5 py-1 rounded shadow" title="振り返りサイトの蓄積データから重み付けと水面補正を自動最適化します">
-            🧠 振り返り学習反映
-          </button>
-          <button onclick="document.getElementById('pasteImportBox').classList.toggle('hidden')" class="bg-emerald-700 hover:bg-emerald-600 text-white font-bold px-2.5 py-1 rounded shadow">
-            📥 テキスト/JSON取込
-          </button>
-          <button onclick="toggleAllDetails()" class="bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 px-2 py-1 rounded">
-            📂 全詳細開閉
-          </button>
-          <button onclick="resetAllTactics()" class="bg-pink-950 hover:bg-pink-900 text-pink-300 border border-pink-600/50 px-2 py-1 rounded">
+          <button onclick="resetAllTactics()" class="bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 px-2.5 py-1 rounded">
             🎯 戦法リセット
           </button>
-          <button onclick="loadHeiwajimaPreset()" class="bg-slate-800 hover:bg-slate-700 text-sky-400 border border-sky-500/40 px-2 py-1 rounded">
-            サンプル復元
-          </button>
-          <a href="?view=reviewer" target="_blank" rel="noopener" class="bg-teal-500 hover:bg-teal-400 text-slate-950 font-black px-2.5 py-1 rounded shadow">
-            🔬 結果振り返りサイトへ移動 ↗
-          </a>
-          <a href="https://x.com/Boatrace__daisu" target="_blank" rel="noopener" class="bg-slate-950 hover:bg-slate-800 text-white border border-slate-600 px-2 py-1 rounded font-bold">
+          <a href="https://x.com/Boatrace__daisu" target="_blank" rel="noopener" class="bg-slate-950 hover:bg-slate-800 text-white border border-slate-700 px-2 py-1 rounded font-bold">
             𝕏 @Boatrace__daisu
           </a>
-          <a href="https://note.com/boatrace__daisu" target="_blank" rel="noopener" class="bg-emerald-950 hover:bg-emerald-900 text-emerald-300 border border-emerald-600/50 px-2 py-1 rounded font-bold">
-            📓 noteマイページ
+          <a href="https://note.com/boatrace__daisu" target="_blank" rel="noopener" class="bg-emerald-950 hover:bg-emerald-900 text-emerald-300 border border-emerald-700/50 px-2 py-1 rounded font-bold">
+            📓 note
           </a>
         </div>
       </div>
@@ -953,8 +1020,14 @@ ULTIMATE_HTML_TEMPLATE = r"""<!doctype html>
         </div>
       </section>
 
-      <!-- パネルA：予想に適用するデータの選択パネル (19項目個別ON/OFF ＆ 4種プリセット) -->
-      <section id="factorSelectBox" class="bg-slate-900 border-2 border-indigo-500/40 rounded-xl p-3 space-y-2 ui-mode-pro-only">
+      <!-- 詳細設定ドロワー（19項目ON/OFF・重み付けスライダー） -->
+      <details class="bg-slate-900/90 border border-slate-800 rounded-xl px-3 py-2 ui-mode-pro-only">
+        <summary class="cursor-pointer text-xs font-bold text-slate-300 hover:text-white select-none flex items-center justify-between">
+          <span>⚙️ 詳細設定を開く（適用項目ON/OFF・重み付けスライダー）</span>
+          <span class="text-[10px] text-slate-500">通常は自動設定のままでOK</span>
+        </summary>
+        <div class="mt-2.5 space-y-2.5">
+      <section id="factorSelectBox" class="bg-slate-950/60 border border-slate-800 rounded-xl p-3 space-y-2 ui-mode-pro-only">
         <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-1.5">
           <h2 class="text-xs font-bold text-indigo-300">✅ 予想計算に適用するデータの選択（チェックを外した項目は計算から除外されます）</h2>
           <div class="flex flex-wrap gap-1 text-[11px]">
@@ -1001,7 +1074,7 @@ ULTIMATE_HTML_TEMPLATE = r"""<!doctype html>
       </section>
 
       <!-- パネルB：カテゴリ別 重み付けスライダー (0%〜200%) -->
-      <section id="weightSliderBox" class="hidden bg-slate-900 border-2 border-sky-500/40 rounded-xl p-3 space-y-2 ui-mode-pro-only">
+      <section id="weightSliderBox" class="bg-slate-950/60 border border-slate-800 rounded-xl p-3 space-y-2 ui-mode-pro-only">
         <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-1.5">
           <h2 class="text-xs font-bold text-sky-300">⚙️ カテゴリ別 重み付けスライダー（0%〜200%で予想ロジックの比重を自在に調整）</h2>
           <div class="flex flex-wrap gap-1 text-[11px]">
@@ -1030,6 +1103,8 @@ ULTIMATE_HTML_TEMPLATE = r"""<!doctype html>
           </div>
         </div>
       </section>
+        </div>
+      </details>
 
       <!-- パネルC：テキスト / JSON コピペ取込 -->
       <section id="pasteImportBox" class="hidden bg-slate-900 border-2 border-emerald-500/40 rounded-xl p-3 space-y-2">
@@ -1080,7 +1155,8 @@ ULTIMATE_HTML_TEMPLATE = r"""<!doctype html>
               <div>
                 <label class="block text-amber-300 font-bold text-[10px]">🏆グレード(G1以上切替)</label>
                 <select id="raceGradeSelect" onchange="onGradeChange()" class="w-full font-bold border-amber-500/60 text-amber-200">
-                  <option value="ippan">一般戦 / G3</option>
+                  <option value="ippan">一般戦</option>
+                  <option value="G3">G3</option>
                   <option value="G2">G2</option>
                   <option value="G1" selected>🏆 G1 (G1以上成績のみ)</option>
                   <option value="PG1">👑 PG1 (G1以上成績のみ)</option>
@@ -1130,7 +1206,13 @@ ULTIMATE_HTML_TEMPLATE = r"""<!doctype html>
           </div>
 
           <!-- ② 進入＆カド設定 -->
-          <div class="bg-slate-900 border border-slate-800 rounded-xl p-3 space-y-2">
+          <details class="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2">
+            <summary class="cursor-pointer text-xs font-bold text-slate-200 hover:text-white select-none flex items-center justify-between">
+              <span>⚔️ ③ 手動戦術の上書き設定（展開を自分で指定したい時だけ開く）</span>
+              <span class="text-[10px] text-slate-400">デフォルト: AI自動判定</span>
+            </summary>
+            <div class="mt-2.5">
+              <div class="bg-slate-900 border border-slate-800 rounded-xl p-3 space-y-2">
             <div class="flex flex-wrap items-center justify-between gap-1 border-b border-slate-800 pb-1">
               <h2 class="text-xs font-bold text-rose-400">② 進入コース変化 ＆ カド設定</h2>
               <div class="flex flex-wrap gap-1 text-[11px]">
@@ -1157,6 +1239,8 @@ ULTIMATE_HTML_TEMPLATE = r"""<!doctype html>
               </div>
             </div>
           </div>
+            </div>
+          </details>
 
           <!-- 🎯 ③ 手動戦術・展開指定パネル（全6コースの攻め手を自由に選択） -->
           <div class="bg-slate-900 border-2 border-pink-500/50 rounded-xl p-3 space-y-2.5 shadow-lg">
@@ -1188,7 +1272,13 @@ ULTIMATE_HTML_TEMPLATE = r"""<!doctype html>
           <div class="space-y-2" id="boatCardsContainer"></div>
 
           <!-- ④ コース別 1M攻め方＆決まり手成功率マトリクス (2Cまくり率/差し率など) -->
-          <div class="bg-slate-900 border border-emerald-500/40 rounded-xl p-3 space-y-2">
+          <details class="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2">
+            <summary class="cursor-pointer text-xs font-bold text-slate-200 hover:text-white select-none flex items-center justify-between">
+              <span>📊 ④ コース別 決まり手成功率マトリクス（詳細データを見る）</span>
+              <span class="text-[10px] text-slate-400">逃げ/差し/捲り/捲差率</span>
+            </summary>
+            <div class="mt-2.5">
+              <div class="bg-slate-900 border border-emerald-500/40 rounded-xl p-3 space-y-2">
             <div class="flex flex-wrap items-center justify-between gap-1 border-b border-slate-800 pb-1.5">
               <div>
                 <h2 class="text-xs font-bold text-emerald-400">⚔️ ④ コース別 1M攻め方 ＆ 決まり手成功率マトリクス（当日水面・風・ST補正後）</h2>
@@ -1213,10 +1303,29 @@ ULTIMATE_HTML_TEMPLATE = r"""<!doctype html>
               </table>
             </div>
           </div>
+            </div>
+          </details>
         </section>
 
-        <!-- 右カラム (5 cols): スリット図・決まり手確率・スコア・長文2パターン展開レポート・最大24点3連単＆EV・My予想AI採点チェッカー・note/X出力 -->
+        <!-- 右カラム (5 cols): 結論ジャッジ → スリット/1M図 → 統合買い目 → 詳細ドロワー -->
         <section class="lg:col-span-5 space-y-3">
+          <!-- 🏁 AI最終ジャッジ（イン逃げ vs 非イン逆転 をはっきり断言） -->
+          <div id="decisiveVerdictCard" class="bg-slate-900 border-2 border-sky-500/60 rounded-xl p-3.5 space-y-2 shadow-lg">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[10px] font-black tracking-wider uppercase px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-400/40">🏁 AI最終ジャッジ</span>
+              <span id="verdictConfidenceBadge" class="text-[11px] font-mono font-bold text-slate-300">解析中...</span>
+            </div>
+            <div id="verdictHeadline" class="text-base font-black text-white leading-snug">計算中...</div>
+            <div id="verdictReason" class="text-xs text-slate-300 leading-relaxed"></div>
+            <div class="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden flex">
+              <div id="verdictBarIn" class="bg-sky-400 h-full transition-all" style="width: 55%"></div>
+              <div id="verdictBarNonIn" class="bg-rose-500 h-full transition-all" style="width: 45%"></div>
+            </div>
+            <div class="flex justify-between text-[11px] font-mono font-bold">
+              <span id="verdictPctIn" class="text-sky-300">🟦 イン逃げ 55%</span>
+              <span id="verdictPctNonIn" class="text-rose-300">🟥 非イン逆転 45%</span>
+            </div>
+          </div>
           <!-- 🖼️ 高精細スリット隊形画像 ＆ 1マーク展開画像ジェネレーター（ワンタップ画像コピー＆PNG保存対応） -->
           <div class="bg-slate-900 border-2 border-emerald-500/40 rounded-xl p-3 space-y-3">
             <div class="flex flex-wrap items-center justify-between gap-1.5 border-b border-slate-800 pb-2">
@@ -1311,19 +1420,27 @@ ULTIMATE_HTML_TEMPLATE = r"""<!doctype html>
           </div>
 
           <!-- 長文・詳細版 1マーク展開＆2パターン徹底診断レポート -->
-          <div class="bg-slate-900 border border-slate-800 rounded-xl p-3 space-y-2">
+          <details class="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2">
+            <summary class="cursor-pointer text-xs font-bold text-slate-200 hover:text-white select-none flex items-center justify-between">
+              <span>📄 詳細な展開解説レポートを開く</span>
+              <span class="text-[10px] text-slate-400">詳しい展開根拠を読む</span>
+            </summary>
+            <div class="mt-2.5">
+              <div class="bg-slate-900 border border-slate-800 rounded-xl p-3 space-y-2">
             <div class="flex items-center justify-between">
               <h2 class="text-xs font-bold text-purple-400">🧠 プロ展開予想 詳細長文レポート（イン逃げ vs イン逃げ以外 2パターン診断）</h2>
               <span id="scenarioTag" class="text-[10px] font-bold bg-purple-950 text-purple-300 border border-purple-700/50 px-2 py-0.5 rounded">解析中</span>
             </div>
             <div id="aiNarrativeBox" class="text-xs leading-relaxed text-slate-200 bg-slate-950/90 border border-slate-800 rounded-lg p-3 space-y-2.5 max-h-[420px] overflow-y-auto"></div>
           </div>
+            </div>
+          </details>
 
           <!-- 推奨3連単＆EVチェッカー（4点〜最大24点＆自由点数指定・2パターン対応） -->
           <div class="bg-slate-900 border border-slate-800 rounded-xl p-3 space-y-2.5">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 class="text-xs font-bold text-sky-400">🎯 全データ一本化・推奨3連単買い目（4点〜24点対応）＆ 期待値(EV)・資金配分</h2>
+                <h2 class="text-xs font-bold text-sky-400">🎯 全データ一本化・推奨3連単買い目（確率・期待値EV）</h2>
                 <span class="text-[10px] text-slate-400">実力・G1・機力・展示・ST・風波潮・他艇戦術(絞りまくり/絞らないまくり/差し/展開待ち)を完全統合して算出</span>
               </div>
               <div class="flex flex-wrap items-center gap-1.5 text-xs">
@@ -1345,16 +1462,7 @@ ULTIMATE_HTML_TEMPLATE = r"""<!doctype html>
                   <option value="20">フォーメーション 20点</option>
                   <option value="24">フルカバー 24点</option>
                 </select>
-                <select id="allocStrategySelect" onchange="runSimulation()" class="font-bold text-emerald-300" title="資金配分方式">
-                  <option value="prob" selected>配分:確率比例</option>
-                  <option value="ev">配分:期待値(EV)重視</option>
-                  <option value="equal_return">配分:均等払戻(ガミ防止)</option>
-                </select>
-                <input type="number" id="budgetInput" value="5000" step="100" min="400" onchange="runSimulation()" class="w-16 text-right font-mono text-amber-300" title="総軍資金(円)" />
-                <button onclick="refreshLiveOddsInBrowser()" class="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black px-2 py-1 rounded text-[11px] shadow" title="現在の戦法・気配設定を保ったまま最新3連単オッズのみを再取得します">
-                  💹 オッズ更新
-                </button>
-                <button onclick="document.getElementById('oddsPasteBox').classList.toggle('hidden')" class="bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-500/40 px-2 py-1 rounded text-[11px]" title="公式オッズ表をコピペして一括更新">
+<button onclick="document.getElementById('oddsPasteBox').classList.toggle('hidden')" class="bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-500/40 px-2 py-1 rounded text-[11px]" title="公式オッズ表をコピペして一括更新">
                   📋 オッズ貼付
                 </button>
                 <button onclick="copyBetsList()" class="bg-sky-600 hover:bg-sky-500 text-white font-bold px-2 py-1 rounded text-[11px]">買い目コピー</button>
@@ -1372,13 +1480,19 @@ ULTIMATE_HTML_TEMPLATE = r"""<!doctype html>
               </div>
             </div>
             <div id="copyBetsToast" class="hidden text-[11px] text-emerald-300 bg-emerald-950/70 border border-emerald-700/50 rounded px-2 py-1">
-              推奨買い目と配分金額をコピーしました！
+              推奨買い目をコピーしました！
             </div>
             <div id="recommendationsContainer" class="space-y-2 max-h-[460px] overflow-y-auto pr-1"></div>
           </div>
 
           <!-- 🧐 新機能：自分の予想を入力してAIが採点・スジ評価するチェッカー -->
-          <div class="bg-slate-900 border-2 border-pink-500/50 rounded-xl p-3 space-y-2.5">
+          <details class="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2">
+            <summary class="cursor-pointer text-xs font-bold text-slate-200 hover:text-white select-none flex items-center justify-between">
+              <span>🧐 My予想AI採点＆スジ評価チェッカーを開く</span>
+              <span class="text-[10px] text-slate-400">自分の買い目を100点採点</span>
+            </summary>
+            <div class="mt-2.5">
+              <div class="bg-slate-900 border-2 border-pink-500/50 rounded-xl p-3 space-y-2.5">
             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-1.5">
               <div>
                 <h2 class="text-xs font-bold text-pink-300">🧐 あなたの予想・買い目 AI採点＆スジ評価チェッカー（My予想ジャッジ）</h2>
@@ -1434,9 +1548,17 @@ ULTIMATE_HTML_TEMPLATE = r"""<!doctype html>
             <!-- 評価結果表示ボックス -->
             <div id="userEvalResultBox" class="space-y-2"></div>
           </div>
+            </div>
+          </details>
 
           <!-- 💰 収益化・note有料記事 / X集客ポスト そのままコピペ用レポート -->
-          <div class="bg-slate-900 border-2 border-amber-500/40 rounded-xl p-3 space-y-2">
+          <details class="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2">
+            <summary class="cursor-pointer text-xs font-bold text-slate-200 hover:text-white select-none flex items-center justify-between">
+              <span>📝 note / X 投稿レポート出力を開く</span>
+              <span class="text-[10px] text-slate-400">コピペ配信用</span>
+            </summary>
+            <div class="mt-2.5">
+              <div class="bg-slate-900 border-2 border-amber-500/40 rounded-xl p-3 space-y-2">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 class="text-xs font-bold text-amber-300">💰 収益化・配信用レポート出力（note有料販売 / X集客ポスト / 全文）</h2>
@@ -1464,6 +1586,8 @@ ULTIMATE_HTML_TEMPLATE = r"""<!doctype html>
             </div>
             <textarea id="noteReportTextarea" rows="18" readonly class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-[11px] font-mono text-slate-200 leading-relaxed focus:outline-none"></textarea>
           </div>
+            </div>
+          </details>
         </section>
       </div>
     </main>
@@ -2390,8 +2514,12 @@ const UIManager = {
         if (data.meta?.jcd) document.getElementById("venueSelect").value = data.meta.jcd;
         if (data.meta?.rno) document.getElementById("raceNoSelect").value = String(data.meta.rno);
         if (data.meta?.raceGrade) {
-          const gVal = ["SG", "PG1", "G1", "G2"].includes(data.meta.raceGrade) ? data.meta.raceGrade : "ippan";
+          const gVal = ["SG", "PG1", "G1", "G2", "G3"].includes(data.meta.raceGrade) ? data.meta.raceGrade : "ippan";
           document.getElementById("raceGradeSelect").value = gVal;
+        }
+        if (data.meta?.raceDay) {
+          const sdEl = document.getElementById("seriesDay");
+          if (sdEl) sdEl.value = String(Math.min(6, Math.max(1, Number(data.meta.raceDay))));
         }
         for (let b = 1; b <= 6; b++) {
           const incoming = data.boats[String(b)] || data.boats[b];
@@ -2524,11 +2652,10 @@ const UIManager = {
                 <option value="nige" ${d.manualTactic === "nige" ? "selected" : ""}>🛡️逃げ(先マイ)</option>
                 <option value="sashi" ${d.manualTactic === "sashi" ? "selected" : ""}>📐差し(1M差し)</option>
                 <option value="makuri" ${d.manualTactic === "makuri" ? "selected" : ""}>🔥まくり(絞り攻め)</option>
-                <option value="makuri_nosqueeze" ${d.manualTactic === "makuri_nosqueeze" ? "selected" : ""}>🌊絞らないまくり(ツケマイ)</option>
+                <option value="makuri_nosqueeze" ${d.manualTactic === "makuri_nosqueeze" ? "selected" : ""}>🌊ツケマイ・外マイ(絞らない捲)</option>
                 <option value="makurisashi" ${d.manualTactic === "makurisashi" ? "selected" : ""}>⚡まくり差し</option>
-                <option value="tenkaimachi" ${d.manualTactic === "tenkaimachi" ? "selected" : ""}>⏳展開待ち(差し連動)</option>
-                <option value="sotomai" ${d.manualTactic === "sotomai" ? "selected" : ""}>🌀外マイ(握りマイ)</option>
-                <option value="hekomi" ${d.manualTactic === "hekomi" ? "selected" : ""}>⚠️凹み・壁崩壊</option>
+                <option value="tenkaimachi" ${d.manualTactic === "tenkaimachi" ? "selected" : ""}>🎯二番差し・最内差し</option>
+                                <option value="hekomi" ${d.manualTactic === "hekomi" ? "selected" : ""}>⚠️スタート後手(壁不安)</option>
               </select>
               <span class="text-slate-400 ml-1">チルト</span>
               <select onchange="updateBoat(${b},'tilt',parseFloat(this.value))">
@@ -3009,25 +3136,47 @@ const UIManager = {
           const compositeMotorBonus = ((motorComposite.score - 50.0) * 0.45) * ((cw.wm + cw.we) * 0.5);
           const totalExBonus = exRankScore + oriRankScore + visScore + compositeMotorBonus;
 
+          // 高度ST予測モデル（平均ST + 展示STアジャスト回帰 + コース別傾向 + F持ち + 風向風速 + 開催日目/グレード心理 + 伸び足）
+          const rawExSt = Number.isFinite(b.seriesSt) ? b.seriesSt : effAvgSt;
+          let adjExSt = rawExSt;
+          if (rawExSt < 0.08) adjExSt = effAvgSt * 0.55 + (rawExSt + 0.05) * 0.45;
+          else if (rawExSt > 0.21) adjExSt = effAvgSt * 0.65 + rawExSt * 0.35;
+
           let baseSt = 0.15;
-          if (af.avgSt && af.seriesSt) baseSt = effAvgSt * wBase + b.seriesSt * wSeries;
-          else if (af.seriesSt) baseSt = b.seriesSt;
+          if (af.avgSt && af.seriesSt) baseSt = effAvgSt * Math.max(0.45, wBase) + adjExSt * Math.min(0.55, wSeries);
+          else if (af.seriesSt) baseSt = adjExSt;
           else if (af.avgSt) baseSt = effAvgSt;
 
-          if (af.fCount) {
-            if (b.fCount === 1) baseSt += 0.022;
-            if (b.fCount >= 2) baseSt += 0.05;
-            if (courseNo === 1 && deepIn === "semi") baseSt += 0.012;
-            if (courseNo === 1 && deepIn === "deep") baseSt += 0.028;
-          }
-          if (isKado) baseSt -= 0.012;
+          const courseStOffset = [0, -0.008, 0.001, -0.005, -0.006, 0.004, 0.011][courseNo] || 0;
+          baseSt += courseStOffset;
 
-          if (b.manualTactic === "makuri") baseSt -= 0.025;
-          if (b.manualTactic === "makuri_nosqueeze") baseSt -= 0.016;
-          if (b.manualTactic === "makurisashi") baseSt -= 0.015;
-          if (b.manualTactic === "sashi") baseSt -= 0.005;
-          if (b.manualTactic === "tenkaimachi") baseSt += 0.005;
-          if (b.manualTactic === "hekomi") baseSt += 0.045;
+          if (af.fCount) {
+            if (b.fCount === 1) baseSt += 0.024 + (windDir === "tail" && windSpeed >= 3 ? 0.008 : 0);
+            if (b.fCount >= 2) baseSt += 0.052;
+            if (courseNo === 1 && deepIn === "semi") baseSt += 0.014;
+            if (courseNo === 1 && deepIn === "deep") baseSt += 0.030;
+          }
+          if (isKado && b.fCount === 0) baseSt -= 0.012;
+
+          const sDayNum = Number(document.getElementById("seriesDay")?.value || 4);
+          if (sDayNum === 1) baseSt += 0.007;
+          else if (sDayNum >= 5 && b.fCount === 0) baseSt -= 0.006;
+          if (g1Active && b.fCount === 0) baseSt -= 0.005;
+
+          if (af.env) {
+            if (windDir === "head" && windSpeed >= 4) baseSt += (isDash ? 0.002 : 0.008) * Math.min(3, windSpeed - 3) * 0.5;
+            if (windDir === "tail" && windSpeed >= 4 && b.fCount === 0) baseSt -= 0.005;
+          }
+          if (af.vis && Number.isFinite(b.visSlit)) baseSt -= b.visSlit * 0.004;
+
+          if (b.manualTactic === "makuri") baseSt -= 0.024;
+          if (b.manualTactic === "makuri_nosqueeze") baseSt -= 0.015;
+          if (b.manualTactic === "makurisashi") baseSt -= 0.014;
+          if (b.manualTactic === "sashi") baseSt -= 0.004;
+          if (b.manualTactic === "tenkaimachi") baseSt += 0.004;
+          if (b.manualTactic === "hekomi") baseSt += 0.042;
+
+          baseSt = Math.max(0.08, Math.min(0.28, Number(baseSt.toFixed(3))));
 
           let slitPower =
             50 +
@@ -3398,11 +3547,10 @@ const UIManager = {
                 <option value="nige" ${obj.b.manualTactic === "nige" ? "selected" : ""}>🛡️ 逃げ(先マイ)</option>
                 <option value="sashi" ${obj.b.manualTactic === "sashi" ? "selected" : ""}>📐 差し(1M差し)</option>
                 <option value="makuri" ${obj.b.manualTactic === "makuri" ? "selected" : ""}>🔥 絞りまくり(内潰し)</option>
-                <option value="makuri_nosqueeze" ${obj.b.manualTactic === "makuri_nosqueeze" ? "selected" : ""}>🌊 絞らないまくり(ツケマイ)</option>
+                <option value="makuri_nosqueeze" ${obj.b.manualTactic === "makuri_nosqueeze" ? "selected" : ""}>🌊 ツケマイ・外マイ(絞らない捲)</option>
                 <option value="makurisashi" ${obj.b.manualTactic === "makurisashi" ? "selected" : ""}>⚡ まくり差し</option>
-                <option value="tenkaimachi" ${obj.b.manualTactic === "tenkaimachi" ? "selected" : ""}>⏳ 展開待ち(内差)</option>
-                <option value="sotomai" ${obj.b.manualTactic === "sotomai" ? "selected" : ""}>🌀 外マイ(追走)</option>
-                <option value="hekomi" ${obj.b.manualTactic === "hekomi" ? "selected" : ""}>⚠️ 凹み・壁崩壊</option>
+                <option value="tenkaimachi" ${obj.b.manualTactic === "tenkaimachi" ? "selected" : ""}>🎯 二番差し・最内差し</option>
+                                <option value="hekomi" ${obj.b.manualTactic === "hekomi" ? "selected" : ""}>⚠️ スタート後手(壁不安)</option>
               </select>
               ${isManual ? '<span class="text-[9px] bg-pink-600 text-white font-bold px-1 rounded">手動</span>' : ""}
             </div>
@@ -3817,54 +3965,102 @@ const UIManager = {
 
       function renderKimariteBars(courseEval) {
         const arr = Object.values(courseEval);
-        const nigeW = Math.max(8, courseEval[1].firstScore * (courseEval[1].attackType === "hekomi" ? 0.45 : 1.0));
-        const sashiW = Math.max(6, arr.filter(x => x.courseNo >= 2).reduce((s, x) => s + (x.attackType === "sashi" ? x.firstScore * 0.55 : x.effSashiRate * 1.6), 0));
-        const makuriW = Math.max(6, arr.filter(x => x.courseNo >= 2).reduce((s, x) => s + ((x.attackType === "makuri" || x.attackType === "makuri_nosqueeze") ? x.firstScore * 0.65 : x.effMakuriRate * 1.7), 0));
-        const msW = Math.max(6, arr.filter(x => x.courseNo >= 3).reduce((s, x) => s + (x.attackType === "makurisashi" ? x.firstScore * 0.60 : x.effMsRate * 1.8), 0));
-        const waitW = Math.max(5, arr.filter(x => x.courseNo >= 3).reduce((s, x) => s + (x.attackType === "tenkaimachi" ? x.firstScore * 0.45 : x.effWaitRate * 0.35), 0));
-        const sum = nigeW + sashiW + makuriW + msW + waitW;
+        const c1 = courseEval[1];
+        const c2 = courseEval[2];
+        const nonInArr = arr.filter(x => x.courseNo >= 2);
+        const topRival = [...nonInArr].sort((a, b) => b.firstScore - a.firstScore)[0] || c2;
+
+        let inProb = Number(c1.effCourseWin || 55);
+        inProb += (c1.firstScore - topRival.firstScore) * 0.48;
+        const fastestRivalSt = Math.min(...arr.filter(x => x.courseNo >= 2 && x.courseNo <= 5).map(x => x.baseSt));
+        inProb += (fastestRivalSt - c1.baseSt) * 320;
+        if (c2.attackType === "hekomi" || c2.baseSt - c1.baseSt >= 0.04) inProb -= 14;
+        else if (c2.baseSt <= c1.baseSt + 0.02 && c2.attackType === "sashi") inProb += 5;
+        if (c1.attackType === "hekomi") inProb -= 26;
+        if (c1.b.fCount >= 1) inProb -= 10 * c1.b.fCount;
+        if (nonInArr.some(x => ["makuri", "makuri_nosqueeze", "makurisashi", "sashi"].includes(x.b.manualTactic))) {
+          inProb -= 16;
+        }
+        if (c1.b.manualTactic === "nige") inProb += 18;
+
+        const inEscapePct = Math.max(12, Math.min(88, Math.round(inProb)));
+        const nonInPct = 100 - inEscapePct;
+
+        const rawSashi = Math.max(4, nonInArr.reduce((s, x) => s + (x.attackType === "sashi" ? x.firstScore * 0.55 : x.effSashiRate * 1.4), 0));
+        const rawMakuri = Math.max(4, nonInArr.reduce((s, x) => s + ((x.attackType === "makuri" || x.attackType === "makuri_nosqueeze") ? x.firstScore * 0.68 : x.effMakuriRate * 1.5), 0));
+        const rawMs = Math.max(4, arr.filter(x => x.courseNo >= 3).reduce((s, x) => s + (x.attackType === "makurisashi" ? x.firstScore * 0.65 : x.effMsRate * 1.6), 0));
+        const rawWait = Math.max(2, arr.filter(x => x.courseNo >= 3).reduce((s, x) => s + (x.attackType === "tenkaimachi" ? x.firstScore * 0.35 : x.effWaitRate * 0.22), 0));
+        const nonSum = rawSashi + rawMakuri + rawMs + rawWait;
+
+        const sashiPct = Math.round((rawSashi / nonSum) * nonInPct);
+        const makuriPct = Math.round((rawMakuri / nonSum) * nonInPct);
+        const msPct = Math.round((rawMs / nonSum) * nonInPct);
+        const waitPct = Math.max(1, nonInPct - sashiPct - makuriPct - msPct);
 
         const items = [
-          { key: "nige", label: "🛡️逃げ(1C)", pct: Math.round((nigeW / sum) * 100), cls: "bg-sky-400" },
-          { key: "sashi", label: "📐差し", pct: Math.round((sashiW / sum) * 100), cls: "bg-emerald-400" },
-          { key: "makuri", label: "🔥まくり", pct: Math.round((makuriW / sum) * 100), cls: "bg-rose-500" },
-          { key: "makurisashi", label: "⚡まくり差し", pct: Math.round((msW / sum) * 100), cls: "bg-amber-400" },
-          { key: "tenkaimachi", label: "⏳展開待ち・抜", pct: Math.max(3, 100 - Math.round((nigeW / sum) * 100) - Math.round((sashiW / sum) * 100) - Math.round((makuriW / sum) * 100) - Math.round((msW / sum) * 100)), cls: "bg-purple-400" }
+          { key: "nige", label: "🛡️逃げ(1C)", pct: inEscapePct, cls: "bg-sky-400" },
+          { key: "sashi", label: "📐差し", pct: sashiPct, cls: "bg-emerald-400" },
+          { key: "makuri", label: "🔥まくり", pct: makuriPct, cls: "bg-rose-500" },
+          { key: "makurisashi", label: "⚡まくり差し", pct: msPct, cls: "bg-amber-400" },
+          { key: "tenkaimachi", label: "🎯二番差し・展開", pct: waitPct, cls: "bg-purple-400" }
         ];
-        const inEscapePct = items[0].pct;
-        const nonInPct = 100 - inEscapePct;
-        document.getElementById("kimariteTopTag").textContent = `🟦イン逃げ ${inEscapePct}% ／ 🟥イン以外 ${nonInPct}%`;
-        document.getElementById("kimariteBarsBox").innerHTML = items.map(k => `
-          <div class="bg-slate-950/60 px-2 py-1 rounded border border-slate-800/80">
-            <div class="flex justify-between text-[10px] mb-0.5"><span class="text-slate-300">${k.label}</span><span class="font-bold text-white">${k.pct}%</span></div>
-            <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden"><div class="h-full ${k.cls}" style="width:${k.pct}%"></div></div>
-          </div>
-        `).join("");
-        return { items, inEscapePct, nonInPct };
-      }
 
-      function renderScoreTable(courseEval) {
-        const tbody = document.getElementById("scoreTableBody");
-        if (!tbody) return;
-        tbody.innerHTML = "";
-        for (let c = 1; c <= 6; c++) {
-          const obj = courseEval[c];
-          const isManual = obj.b.manualTactic !== "auto";
-          const exStr = (obj.b.exTime || 6.80).toFixed(2);
-          const mInfo = obj.motorComposite || { grade: "B", score: 55, color: "text-sky-300", bg: "bg-slate-800" };
-          const unifiedTotal = (obj.firstScore * 0.55 + obj.placeScore * 0.45).toFixed(1);
-          tbody.innerHTML += `
-          <tr>
-            <td class="py-1 font-bold text-slate-400">${c}C</td>
-            <td class="py-1 flex items-center gap-1.5"><span class="boat-${obj.boatId} w-5 h-5 rounded text-[11px] font-black flex items-center justify-center">${obj.boatId}</span><span class="font-bold text-white">${obj.b.name}</span></td>
-            <td class="py-1 text-center"><span class="text-[10px] px-1.5 py-0.5 rounded border ${mInfo.bg} ${mInfo.color}">${mInfo.grade} (${mInfo.score}) ${obj.motorTypeBadge || ""}</span></td>
-            <td class="py-1 text-right font-mono text-sky-300">${exStr}s / .${Math.round(obj.expectedSt * 100).toString().padStart(2, "0")}</td>
-            <td class="py-1 text-right font-mono font-black text-amber-300">${(obj.unifiedWinPct || 0).toFixed(1)}%</td>
-            <td class="py-1 text-right font-mono font-bold text-emerald-300">${(obj.unifiedTriPct || 0).toFixed(1)}%</td>
-            <td class="py-1 text-right font-mono text-slate-200 font-bold">${unifiedTotal}</td>
-            <td class="py-1 text-center"><span class="text-[10px] px-1.5 py-0.5 rounded ${isManual ? "bg-pink-900 text-pink-200 font-bold" : "bg-slate-800 text-slate-200"}">${obj.roleText}</span></td>
-          </tr>`;
+        const topTagEl = document.getElementById("kimariteTopTag");
+        if (topTagEl) topTagEl.textContent = `🟦イン逃げ ${inEscapePct}% ／ 🟥非イン ${nonInPct}%`;
+        const barsBox = document.getElementById("kimariteBarsBox");
+        if (barsBox) {
+          barsBox.innerHTML = items.map(k => `
+            <div class="bg-slate-950 border border-slate-800 rounded p-1.5">
+              <div class="flex justify-between mb-1">
+                <span class="font-bold text-slate-200">${k.label}</span>
+                <span class="font-mono font-bold text-white">${k.pct}%</span>
+              </div>
+              <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                <div class="${k.cls} h-full" style="width:${Math.min(100, k.pct)}%"></div>
+              </div>
+            </div>
+          `).join("");
         }
+
+        const cardEl = document.getElementById("decisiveVerdictCard");
+        const headEl = document.getElementById("verdictHeadline");
+        const reasonEl = document.getElementById("verdictReason");
+        const confEl = document.getElementById("verdictConfidenceBadge");
+        const barIn = document.getElementById("verdictBarIn");
+        const barNon = document.getElementById("verdictBarNonIn");
+        const pctInEl = document.getElementById("verdictPctIn");
+        const pctNonEl = document.getElementById("verdictPctNonIn");
+
+        const rivalAtkName = topRival.attackType === "makuri" ? "絞りまくり"
+          : topRival.attackType === "makuri_nosqueeze" ? "ツケマイ・外マイ"
+          : topRival.attackType === "makurisashi" ? "まくり差し"
+          : topRival.attackType === "sashi" ? "差し"
+          : "逆転攻め";
+
+        if (headEl && reasonEl && cardEl) {
+          if (inEscapePct >= 62) {
+            cardEl.className = "bg-slate-900 border-2 border-sky-400/70 rounded-xl p-3.5 space-y-2 shadow-lg";
+            headEl.innerHTML = `<span class="text-sky-300">🟦 結論：${c1.boatId}号艇（${c1.b.name}）のイン逃げ信頼</span>`;
+            reasonEl.textContent = `1号艇の予測ST(.${Math.round(c1.baseSt*100).toString().padStart(2,"0")})と先マイ力が優勢。2コース${c2.boatId}号艇も壁として機能する見立てのため「1頭固定」で素直に勝負できます。`;
+            if (confEl) confEl.textContent = `信頼度：高（イン逃げ ${inEscapePct}%）`;
+          } else if (inEscapePct >= 53) {
+            cardEl.className = "bg-slate-900 border-2 border-amber-400/70 rounded-xl p-3.5 space-y-2 shadow-lg";
+            headEl.innerHTML = `<span class="text-sky-200">🟦 結論：イン逃げ本線</span> <span class="text-amber-300 text-sm">（対抗：${topRival.boatId}号艇の${rivalAtkName}）</span>`;
+            reasonEl.textContent = `1号艇(${c1.b.name} / 予測ST.${Math.round(c1.baseSt*100).toString().padStart(2,"0")})がやや優勢ですが、${topRival.courseNo}コース${topRival.boatId}号艇(${topRival.b.name} / 予測ST.${Math.round(topRival.baseSt*100).toString().padStart(2,"0")})の${rivalAtkName}が逆転の筆頭候補です。`;
+            if (confEl) confEl.textContent = `信頼度：中（イン逃げ ${inEscapePct}%）`;
+          } else {
+            cardEl.className = "bg-slate-900 border-2 border-rose-500/80 rounded-xl p-3.5 space-y-2 shadow-lg";
+            headEl.innerHTML = `<span class="text-rose-400">🟥 結論：インは逃げない！${topRival.boatId}号艇（${topRival.b.name}）の「${rivalAtkName}」本命</span>`;
+            reasonEl.textContent = `1号艇の予測ST(.${Math.round(c1.baseSt*100).toString().padStart(2,"0")})・壁状況に不安あり。${topRival.courseNo}コース${topRival.boatId}号艇(予測ST.${Math.round(topRival.baseSt*100).toString().padStart(2,"0")})が1Mを制してインを破る展開を本線に推奨します。`;
+            if (confEl) confEl.textContent = `波乱ジャッジ（非イン ${nonInPct}%）`;
+          }
+        }
+        if (barIn) barIn.style.width = `${inEscapePct}%`;
+        if (barNon) barNon.style.width = `${nonInPct}%`;
+        if (pctInEl) pctInEl.textContent = `🟦 イン逃げ ${inEscapePct}%`;
+        if (pctNonEl) pctNonEl.textContent = `🟥 非イン逆転 ${nonInPct}%`;
+
+        return { inEscapePct, nonInPct, items };
       }
 
       function generateNarrativeAndBets(courseEval, venue, raceNo, raceGrade, g1Active, windDir, windSpeed, wave, tide, kadoCourse, deepIn, kadoMakuriTrigger, manualNotes, kimariteStats, couplingNotes = []) {
@@ -4119,7 +4315,7 @@ const UIManager = {
                 <span class="font-mono font-black text-sm text-white">${b.combo}</span>
                 <span class="text-[10px] text-slate-300">(${b.runners})</span>
                 <span class="text-[10px] text-slate-400">${b.prob}%</span>
-                <span class="text-[11px] font-mono font-bold text-amber-300 ml-1">${allocs[idx].toLocaleString()}円</span>
+                
               </div>
               <div class="flex items-center gap-1.5">
                 <span class="text-[10px] text-slate-400">オッズ</span>
@@ -4152,8 +4348,8 @@ const UIManager = {
             renderBetGroup(`🟥 パターンB：イン逃げ以外予想（${groupB.length}点 ／ ${nonIn1.boatId}号艇${nonIn1.b.name}・${nonIn2.boatId}号艇${nonIn2.b.name} 差し・まくり・展開待ち逆転）`, "bg-rose-950/80 text-rose-300 border border-rose-600/40", groupB);
         }
 
-        const aCombos = groupA.map(x => `${x.b.combo} (${x.b.runners} / 推奨${allocs[x.idx]}円)`).join("\n  ・");
-        const bCombos = groupB.map(x => `${x.b.combo} (${x.b.runners} / 推奨${allocs[x.idx]}円)`).join("\n  ・");
+        const aCombos = groupA.map(x => `${x.b.combo} (${x.b.runners} / 確率${(x.b.prob*100).toFixed(1)}%)`).join("\n  ・");
+        const bCombos = groupB.map(x => `${x.b.combo} (${x.b.runners} / 確率${(x.b.prob*100).toFixed(1)}%)`).join("\n  ・");
         const manualLine = manualNotes.length > 0 ? `・手動指定戦法: ${manualNotes.join(" / ")}` : `・1M攻め手判定: 差し勢[${sashiNames}] ／ 展開待ち勢[${waitNames}]`;
         const g1ReportLine = g1Active
           ? `・成績適用基準: 🏆${raceGrade}限定モード（一般戦実績を除外しG1以上の勝率・コース実績・STのみ適用）`
@@ -4182,7 +4378,7 @@ const UIManager = {
           `▼ ここから先の有料パートでは、`,
           `①【パターンA：イン逃げ本線】の2・3着スジ連動結論`,
           `②【パターンB：イン逃げ以外（逆転・高配当）】の1マーク差し・展開待ち浮上ルート`,
-          `③ 期待値(EV)と確率に基づく【厳選3連単${bets.length}点＆推奨資金配分】を公開します！`
+          `③ 期待値(EV)と確率に基づく【厳選3連単${bets.length}点】を公開します！`
         ].join("\n");
 
         const paidPartText = [
@@ -4195,7 +4391,7 @@ const UIManager = {
           `1コースが風・波やダッシュ勢のプレッシャーで流れた場合、逆転筆頭は${nonIn1.courseNo}コース${nonIn1.boatId}号艇（${nonIn1.b.name} / ${nonIn1.roleText}）、対抗は${nonIn2.courseNo}コース${nonIn2.boatId}号艇（${nonIn2.b.name} / ${nonIn2.roleText}）。`,
           `1Mの攻めで生じる引き波の懐を「差し」「展開待ち」で突く${nf1.boatId}号艇（${nf1.b.name}）・${nf2.boatId}号艇（${nf2.b.name}）の連動舟券で高配当を狙い撃ちます。`,
           ``,
-          `🎯 4. 推奨3連単買い目・資金配分（計${bets.length}点 / 総予算${budget.toLocaleString()}円）`,
+          `🎯 4. 推奨3連単買い目（計${bets.length}点）`,
           `【🟦 パターンA：イン逃げ推奨目（${groupA.length}点）】`,
           `  ・${aCombos || "なし（非イン特化選択中）"}`,
           `【🟥 パターンB：イン逃げ以外（逆転・穴）推奨目（${groupB.length}点）】`,
@@ -4773,11 +4969,11 @@ const UIManager = {
                 <option value="nige" ${curTactic === "nige" ? "selected" : ""}>🛡️ 逃げ(先マイ)</option>
                 <option value="sashi" ${curTactic === "sashi" ? "selected" : ""}>📐 差し(1M差し)</option>
                 <option value="makuri" ${curTactic === "makuri" ? "selected" : ""}>🔥 絞りまくり(内潰し)</option>
-                <option value="makuri_nosqueeze" ${curTactic === "makuri_nosqueeze" ? "selected" : ""}>🌊 絞らないまくり(ツケマイ)</option>
+                <option value="makuri_nosqueeze" ${curTactic === "makuri_nosqueeze" ? "selected" : ""}>🌊 ツケマイ・外マイ(絞らない捲)</option>
                 <option value="makurisashi" ${curTactic === "makurisashi" ? "selected" : ""}>⚡ まくり差し</option>
                 <option value="tenkaimachi" ${curTactic === "tenkaimachi" ? "selected" : ""}>⏳ 展開待ち(内差)</option>
                 <option value="sotomai" ${curTactic === "sotomai" ? "selected" : ""}>🌀 外マイ(追走)</option>
-                <option value="hekomi" ${curTactic === "hekomi" ? "selected" : ""}>⚠️ 凹み・壁崩壊</option>
+                <option value="hekomi" ${curTactic === "hekomi" ? "selected" : ""}>⚠️ スタート後手(壁不安)</option>
               </select>
               ${isManual ? '<div class="text-[9px] text-pink-400 font-bold">🎯 手動指定中</div>' : '<div class="text-[9px] text-slate-500">AIおまかせ</div>'}
             </div>
@@ -4899,40 +5095,12 @@ EMBEDDED_REVIEWER_HTML = r"""<!doctype html>
     </header>
 
     <main class="max-w-7xl mx-auto px-3 pt-3 space-y-3">
-      <!-- 🔄 公式レース結果＆配当(3連単・2連単・人気) 自動取得バー -->
-      <section class="bg-slate-900 border-2 border-teal-500/40 rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-2">
-        <div class="flex flex-wrap items-center gap-2 text-xs">
-          <span class="bg-teal-500/20 text-teal-300 border border-teal-500/40 font-bold px-2 py-0.5 rounded text-[11px]">🏁 公式結果・配当 自動取得</span>
-          <div>
-            <label class="text-[10px] text-slate-400 mr-1">開催日</label>
-            <input type="date" id="fetchDateInput" class="font-mono" />
-          </div>
-          <div>
-            <label class="text-[10px] text-slate-400 mr-1">場</label>
-            <select id="fetchVenueCode" class="font-bold">
-              <option value="01">01 桐生</option><option value="02">02 戸田</option><option value="03">03 江戸川</option>
-              <option value="04" selected>04 平和島</option><option value="05">05 多摩川</option><option value="06">06 浜名湖</option>
-              <option value="07">07 蒲郡</option><option value="08">08 常滑</option><option value="09">09 津</option>
-              <option value="10">10 三国</option><option value="11">11 びわこ</option><option value="12">12 住之江</option>
-              <option value="13">13 尼崎</option><option value="14">14 鳴門</option><option value="15">15 丸亀</option>
-              <option value="16">16 児島</option><option value="17">17 宮島</option><option value="18">18 徳山</option>
-              <option value="19">19 下関</option><option value="20">20 若松</option><option value="21">21 芦屋</option>
-              <option value="22">22 福岡</option><option value="23">23 唐津</option><option value="24">24 大村</option>
-            </select>
-          </div>
-          <div>
-            <label class="text-[10px] text-slate-400 mr-1">R</label>
-            <select id="fetchRno" class="font-bold text-amber-300">
-              <option value="1">1R</option><option value="2">2R</option><option value="3">3R</option><option value="4">4R</option>
-              <option value="5">5R</option><option value="6">6R</option><option value="7">7R</option><option value="8">8R</option>
-              <option value="9">9R</option><option value="10">10R</option><option value="11">11R</option><option value="12" selected>12R</option>
-            </select>
-          </div>
-          <button onclick="autoFetchOfficialResultFromWeb()" class="bg-teal-400 hover:bg-teal-300 text-slate-950 font-black px-3 py-1 rounded shadow">
-            🔄 公式から着順・配当・実STを自動取得
-          </button>
-        </div>
-        <span id="autoFetchMsg" class="text-[11px] font-bold text-amber-300">💡 Streamlit上部の「🏁 公式結果・配当・実ST 自動取得」ボタン（サーバー直結・確実）または下のボタンで自動入力されます</span>
+      <!-- 取得ステータスバー（公式結果の取得はStreamlit上部バーからサーバー直結で実行） -->
+      <section class="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <span id="autoFetchMsg" class="font-bold text-teal-300">💡 上のStreamlitバーで日付・場・Rを選んで「🏁 公式結果・配当・実ST 自動取得」→「💾 サーバー学習DBに蓄積」を押すと確実に反映されます。</span>
+        <input type="hidden" id="fetchDateInput" />
+        <input type="hidden" id="fetchVenueCode" value="04" />
+        <input type="hidden" id="fetchRno" value="12" />
       </section>
 
       <!-- 公式結果テキストコピペ取込ボックス -->
@@ -5624,7 +5792,9 @@ EMBEDDED_REVIEWER_HTML = r"""<!doctype html>
         // 3. 6艇それぞれの1Mアクションと1M出口順位をST・コース・確定着順から自動推定
         arr.forEach(d => {
           const prevCourseBoat = arr.find(x => x.course === d.course - 1);
-          const isDoka = d.actualSt >= 0.19 || (prevCourseBoat && d.actualSt - prevCourseBoat.actualSt >= 0.04);
+          const allActualSts = arr.map(x => x.actualSt).filter(v => Number.isFinite(v));
+          const fieldAvgSt = allActualSts.length ? allActualSts.reduce((s, v) => s + v, 0) / allActualSts.length : 0.15;
+          const isDoka = d.actualSt >= 0.23 || (d.actualSt >= 0.19 && (d.actualSt - fieldAvgSt) >= 0.05);
 
           if (d.id === f1) {
             if (kim === "nige") d.m1Action = "先マイ逃走";
@@ -5671,7 +5841,10 @@ EMBEDDED_REVIEWER_HTML = r"""<!doctype html>
           const diff = d.actualSt - d.preSt;
           const diffStr = (diff >= 0 ? "+" : "") + diff.toFixed(2);
           const diffCls = diff <= -0.02 ? "text-amber-300 font-bold" : diff >= 0.03 ? "text-rose-400 font-bold" : "text-slate-400";
-          const diffLabel = diff <= -0.02 ? "🚀踏み込み" : diff >= 0.03 ? "⚠️ドカ遅れ" : "通り";
+          const fieldStArr = Object.values(reviewBoats).map(x => x.actualSt).filter(v => Number.isFinite(v));
+          const fAvg = fieldStArr.length ? fieldStArr.reduce((s, v) => s + v, 0) / fieldStArr.length : 0.15;
+          const isTrueDoka = d.actualSt >= 0.23 || (d.actualSt >= 0.19 && (d.actualSt - fAvg) >= 0.05);
+          const diffLabel = isTrueDoka ? "⚠️ドカ遅れ" : diff <= -0.03 ? "🚀踏み込み" : diff >= 0.04 ? "📉展示より慎重" : "展示通り";
 
           tbody.innerHTML += `
           <tr>
@@ -5817,12 +5990,16 @@ EMBEDDED_REVIEWER_HTML = r"""<!doctype html>
           `3連単配当: ${payout.toLocaleString()}円(${payoutPop}人気) ／ 2連単: ${payout2t.toLocaleString()}円 ｜ 事前買い目 ${userBets.length}点と照合`;
 
         const boatsArr = Object.values(reviewBoats);
-        const dokaBoats = boatsArr.filter(x => x.actualSt - x.preSt >= 0.03 || x.actualSt >= 0.18);
+        const fieldAvgActualSt = boatsArr.reduce((s, x) => s + x.actualSt, 0) / Math.max(1, boatsArr.length);
+        const dokaBoats = boatsArr.filter(x => x.actualSt >= 0.23 || (x.actualSt >= 0.19 && (x.actualSt - fieldAvgActualSt) >= 0.05));
+        const cautiousBoats = boatsArr.filter(x => !dokaBoats.includes(x) && (x.actualSt - x.preSt >= 0.04));
         const topStBoat = [...boatsArr].sort((a, b) => a.actualSt - b.actualSt)[0];
 
         const dokaText = dokaBoats.length > 0
-          ? dokaBoats.map(x => `${x.course}コース${x.id}号艇(${x.name})が展示.${Math.round(x.preSt*100).toString().padStart(2,"0")}→本番.${Math.round(x.actualSt*100).toString().padStart(2,"0")}と遅れ`).join("、")
-          : "大きなスタート遅れはなく、ほぼ展示通りのスリット隊形";
+          ? dokaBoats.map(x => `${x.course}コース${x.id}号艇(${x.name})が本番.${Math.round(x.actualSt*100).toString().padStart(2,"0")}と大きく後手（全体平均.${Math.round(fieldAvgActualSt*100).toString().padStart(2,"0")}）`).join("、")
+          : (cautiousBoats.length > 0
+              ? `致命的なドカ遅れはなし（${cautiousBoats.map(x => `${x.course}C${x.id}号艇が展示.${Math.round(x.preSt*100).toString().padStart(2,"0")}→本番.${Math.round(x.actualSt*100).toString().padStart(2,"0")}へ慎重アジャスト`).join("、")}）`
+              : `大きなスタート遅れはなく、全体平均ST .${Math.round(fieldAvgActualSt*100).toString().padStart(2,"0")}前後の揃ったスリット隊形`);
 
         let why2nd3rdText = "";
         if (kimarite === "makuri") {
@@ -6537,10 +6714,12 @@ def main():
                     if res_data.get("status") == "ok":
                         st.session_state["server_race_data"] = res_data
                         names = " / ".join([f"{k}号艇:{v['name']}" for k, v in res_data["boats"].items()])
-                        g_str = res_data.get("meta", {}).get("raceGrade", "ippan")
+                        g_raw = res_data.get("meta", {}).get("raceGrade", "ippan")
+                        g_str = "一般" if g_raw == "ippan" else g_raw
+                        d_str = res_data.get("meta", {}).get("raceDayLabel", "")
                         warns = " | ".join(res_data.get("warnings", []))
                         st.session_state["status_banner"] = (
-                            f"✅ 取得成功【{hd_str} {selected_venue[1]} {rno_int}R ({g_str})】：{names} {warns}"
+                            f"✅ 取得成功【{hd_str} {selected_venue[1]} {rno_int}R ({g_str}・{d_str})】：{names} {warns}"
                         )
                     else:
                         st.error(res_data.get("message", "取得エラー"))
