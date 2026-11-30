@@ -1248,6 +1248,19 @@ ULTIMATE_HTML_TEMPLATE = r"""<!doctype html>
                 </select>
               </div>
             </div>
+            <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-950/70 px-2.5 py-1.5 rounded border border-teal-500/40 text-xs">
+              <span class="text-teal-300 font-bold text-[11px]">📏 想定スリット隊形（自動 / 手動指定）</span>
+              <select id="manualSlitFormation" onchange="runSimulation()" class="font-bold text-teal-200 flex-1 min-w-[200px] max-w-[340px]">
+                <option value="auto" selected>🤖 AI自動判定（想定STから自動分類）</option>
+                <option value="flat">📏 横一線・揃い（イン逃げ優位）</option>
+                <option value="in_lead">🚀 イン先制（1CトップST先マイ）</option>
+                <option value="c2_wall_collapse">💥 2C凹み・壁崩壊（3C攻め絶好）</option>
+                <option value="center_protrude_3">⚡ 3コース覗き（3Cまくり・捲差）</option>
+                <option value="center_protrude_4">⚡ 4カド覗き（カド一撃）</option>
+                <option value="outer_dash">🌊 ダッシュ勢一気先行（4〜6C攻め）</option>
+                <option value="c1_late">⚠️ イン凹み（非イン逆転濃厚）</option>
+              </select>
+            </div>
           </div>
             </div>
           </details>
@@ -2587,6 +2600,8 @@ const UIManager = {
       }
 
       function resetAllTactics() {
+        const msEl = document.getElementById("manualSlitFormation");
+        if (msEl) msEl.value = "auto";
         for (let b = 1; b <= 6; b++) {
           boatsData[b].manualTactic = "auto";
         }
@@ -4003,6 +4018,99 @@ const UIManager = {
       }
 
       function analyzeSlitFormation(courseEval, kadoCourse = 4) {
+        const manualMode = document.getElementById("manualSlitFormation")?.value || "auto";
+        const clampSt = (v) => Math.max(0.08, Math.min(0.28, Number(v.toFixed(3))));
+        const avgAll = [1, 2, 3, 4, 5, 6].reduce((s, c) => s + (Number.isFinite(courseEval[c]?.expectedSt) ? courseEval[c].expectedSt : 0.15), 0) / 6;
+
+        // 手動スリット隊形が指定されている場合、各艇のexpectedStとスリット図・予想スコアを連動させる
+        if (manualMode !== "auto") {
+          if (manualMode === "flat") {
+            const target = clampSt(Math.min(0.16, Math.max(0.11, avgAll)));
+            for (let c = 1; c <= 6; c++) {
+              if (courseEval[c]) courseEval[c].expectedSt = clampSt(target + (c - 3) * 0.002);
+            }
+            return {
+              type: "flat",
+              label: "📏 横一線スリット（手動指定→イン逃げ優位）",
+              shortNote: "手動指定：横一線に揃うスリットのため1コース先マイが圧倒的優位",
+              inProbAdj: +14,
+              attackerCourse: 1
+            };
+          }
+          if (manualMode === "in_lead") {
+            if (courseEval[1]) courseEval[1].expectedSt = clampSt(Math.min(courseEval[1].expectedSt, avgAll - 0.025));
+            for (let c = 2; c <= 6; c++) {
+              if (courseEval[c]) courseEval[c].expectedSt = clampSt(Math.max(courseEval[c].expectedSt, courseEval[1].expectedSt + 0.022));
+            }
+            return {
+              type: "in_lead",
+              label: "🚀 イン先制スリット（手動指定→1C先マイ濃厚）",
+              shortNote: "手動指定：1コースがトップSTで先制し他艇を封じる隊形",
+              inProbAdj: +16,
+              attackerCourse: 1
+            };
+          }
+          if (manualMode === "c2_wall_collapse") {
+            if (courseEval[2]) courseEval[2].expectedSt = clampSt(Math.max(courseEval[2].expectedSt + 0.04, (courseEval[1]?.expectedSt || 0.14) + 0.045));
+            if (courseEval[3]) courseEval[3].expectedSt = clampSt(Math.min(courseEval[3].expectedSt, (courseEval[1]?.expectedSt || 0.14) - 0.005));
+            return {
+              type: "c2_wall_collapse",
+              label: "💥 2C凹み・壁崩壊スリット（手動指定→3C攻め絶好）",
+              shortNote: "手動指定：2コース壁が凹み3コースが自在に攻め込める隊形",
+              inProbAdj: -15,
+              attackerCourse: 3
+            };
+          }
+          if (manualMode === "center_protrude_3") {
+            if (courseEval[3]) courseEval[3].expectedSt = clampSt(Math.min(courseEval[3].expectedSt - 0.025, (courseEval[1]?.expectedSt || 0.14) - 0.025));
+            return {
+              type: "center_protrude",
+              label: "⚡ 3C覗きスリット（手動指定→3C攻め優位）",
+              shortNote: "手動指定：3コースがスリット先行し1M主導権を握る隊形",
+              inProbAdj: -14,
+              attackerCourse: 3
+            };
+          }
+          if (manualMode === "center_protrude_4") {
+            const kC = Math.min(5, Math.max(3, kadoCourse));
+            if (courseEval[kC]) courseEval[kC].expectedSt = clampSt(Math.min(courseEval[kC].expectedSt - 0.03, (courseEval[1]?.expectedSt || 0.14) - 0.028));
+            if (courseEval[kC - 1]) courseEval[kC - 1].expectedSt = clampSt(Math.max(courseEval[kC - 1].expectedSt, courseEval[kC].expectedSt + 0.032));
+            return {
+              type: "center_protrude",
+              label: `⚡ ${kC}カド覗きスリット（手動指定→カド一撃優位）`,
+              shortNote: `手動指定：${kC}カド艇がスリットから一艇身近く覗き一撃を狙う隊形`,
+              inProbAdj: -15,
+              attackerCourse: kC
+            };
+          }
+          if (manualMode === "outer_dash") {
+            const kC = Math.min(5, Math.max(3, kadoCourse));
+            for (let c = 1; c < kC; c++) {
+              if (courseEval[c]) courseEval[c].expectedSt = clampSt(courseEval[c].expectedSt + 0.014);
+            }
+            for (let c = kC; c <= 6; c++) {
+              if (courseEval[c]) courseEval[c].expectedSt = clampSt(courseEval[c].expectedSt - 0.022);
+            }
+            return {
+              type: "outer_dash",
+              label: "🌊 ダッシュ先行スリット（手動指定→外枠攻め優位）",
+              shortNote: "手動指定：ダッシュ勢が一気に覗き外枠連動が効く隊形",
+              inProbAdj: -13,
+              attackerCourse: kC
+            };
+          }
+          if (manualMode === "c1_late") {
+            if (courseEval[1]) courseEval[1].expectedSt = clampSt(Math.max(courseEval[1].expectedSt + 0.042, avgAll + 0.04));
+            return {
+              type: "c1_late",
+              label: "⚠️ イン凹みスリット（手動指定→非イン逆転濃厚）",
+              shortNote: "手動指定：1コースがスタート後手で先マイ困難な波乱隊形",
+              inProbAdj: -22,
+              attackerCourse: [2, 3, 4].sort((a, b) => (courseEval[a]?.expectedSt || 0.15) - (courseEval[b]?.expectedSt || 0.15))[0]
+            };
+          }
+        }
+
         const st = {};
         for (let c = 1; c <= 6; c++) {
           st[c] = Number.isFinite(courseEval[c]?.expectedSt) ? courseEval[c].expectedSt : 0.15;
@@ -4019,7 +4127,6 @@ const UIManager = {
         const slowAvg = slowCourses.reduce((a, b) => a + b, 0) / Math.max(1, slowCourses.length);
         const dashAvg = dashCourses.reduce((a, b) => a + b, 0) / Math.max(1, dashCourses.length);
 
-        // 1. イン凹み（1Cが2〜4C最速より0.03以上遅れ）
         if (st[1] - minRival24 >= 0.03) {
           return {
             type: "c1_late",
@@ -4029,7 +4136,6 @@ const UIManager = {
             attackerCourse: [2, 3, 4].sort((a, b) => st[a] - st[b])[0]
           };
         }
-        // 2. 2コース凹み・壁崩壊（2Cが1Cより0.035以上遅れ＆3Cが2Cより0.025以上先行）
         if (st[2] - st[1] >= 0.035 && st[2] - st[3] >= 0.025) {
           return {
             type: "c2_wall_collapse",
@@ -4039,7 +4145,6 @@ const UIManager = {
             attackerCourse: 3
           };
         }
-        // 3. センター覗き（3C or カド艇が内隣より0.025以上先行 かつ 1Cより0.015以上早い）
         for (const c of [kadoCourse, 3]) {
           if (c >= 3 && c <= 5 && (st[c - 1] - st[c] >= 0.025) && (st[1] - st[c] >= 0.015)) {
             return {
@@ -4051,7 +4156,6 @@ const UIManager = {
             };
           }
         }
-        // 4. ダッシュ勢一気先行（ダッシュ平均がスロー平均より0.025以上早い）
         if (slowAvg - dashAvg >= 0.025) {
           return {
             type: "outer_dash",
@@ -4061,7 +4165,6 @@ const UIManager = {
             attackerCourse: kadoCourse
           };
         }
-        // 5. イン先制スリット（1Cが2〜4C最速より0.015以上先行）
         if (minRival24 - st[1] >= 0.015) {
           return {
             type: "in_lead",
@@ -4071,7 +4174,6 @@ const UIManager = {
             attackerCourse: 1
           };
         }
-        // 6. 横一線・揃ったスリット（内4艇の差が0.03以内 かつ ダッシュの飛び出しなし）
         if (innerSpread <= 0.03 && (st[1] - Math.min(st[4], st[5]) < 0.025)) {
           return {
             type: "flat",
