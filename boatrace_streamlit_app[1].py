@@ -436,8 +436,12 @@ def fetch_race_data_from_official(hd: str, jcd: str, rno: int) -> dict:
             series_sts = []
             for td in tbody.find_all("td"):
                 t_str = normalize_text(td.get_text(strip=True))
-                if re.fullmatch(r"F?\.\d{2}", t_str):
-                    series_sts.append(float("0" + t_str.replace("F", "")))
+                if re.fullmatch(r"F?0?\.\d{2}", t_str):
+                    raw_num = t_str.replace("F", "")
+                    val = float("0" + raw_num) if raw_num.startswith(".") else float(raw_num)
+                    if t_str.startswith("F"):
+                        val = max(0.05, 0.08 - val)
+                    series_sts.append(val)
             series_st = round(sum(series_sts) / len(series_sts), 2) if series_sts else avg_st
 
             skill_ratio = max(0.55, min(1.45, win_rate / 6.20))
@@ -477,6 +481,8 @@ def fetch_race_data_from_official(hd: str, jcd: str, rno: int) -> dict:
                 "motorTri": motor_tri,
                 "avgSt": avg_st,
                 "seriesSt": series_st,
+                "seriesStCount": len(series_sts),
+                "exSt": None,
                 "seriesScore": int(min(95, max(45, win_rate * 11))),
                 "courseWin": base_c_win,
                 "courseTri": base_c_tri,
@@ -561,7 +567,7 @@ def fetch_race_data_from_official(hd: str, jcd: str, rno: int) -> dict:
                             raw_t = normalize_text(t_el.get_text(strip=True)).replace("F", "").replace("L", "")
                             if re.fullmatch(r"\.?\d{2}", raw_t):
                                 st_val = float("0" + raw_t) if raw_t.startswith(".") else float(raw_t)
-                                data["boats"][b_str]["seriesSt"] = st_val
+                                data["boats"][b_str]["exSt"] = st_val
 
             if len(detected_order) == 6:
                 data["courseOrder"] = detected_order
@@ -1248,19 +1254,7 @@ ULTIMATE_HTML_TEMPLATE = r"""<!doctype html>
                 </select>
               </div>
             </div>
-            <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-950/70 px-2.5 py-1.5 rounded border border-teal-500/40 text-xs">
-              <span class="text-teal-300 font-bold text-[11px]">📏 想定スリット隊形（自動 / 手動指定）</span>
-              <select id="manualSlitFormation" onchange="runSimulation()" class="font-bold text-teal-200 flex-1 min-w-[200px] max-w-[340px]">
-                <option value="auto" selected>🤖 AI自動判定（想定STから自動分類）</option>
-                <option value="flat">📏 横一線・揃い（イン逃げ優位）</option>
-                <option value="in_lead">🚀 イン先制（1CトップST先マイ）</option>
-                <option value="c2_wall_collapse">💥 2C凹み・壁崩壊（3C攻め絶好）</option>
-                <option value="center_protrude_3">⚡ 3コース覗き（3Cまくり・捲差）</option>
-                <option value="center_protrude_4">⚡ 4カド覗き（カド一撃）</option>
-                <option value="outer_dash">🌊 ダッシュ勢一気先行（4〜6C攻め）</option>
-                <option value="c1_late">⚠️ イン凹み（非イン逆転濃厚）</option>
-              </select>
-            </div>
+
           </div>
             </div>
           </details>
@@ -1351,6 +1345,19 @@ ULTIMATE_HTML_TEMPLATE = r"""<!doctype html>
               <span id="verdictPctIn" class="text-sky-300">🟦 イン逃げ 55%</span>
               <span id="verdictPctNonIn" class="text-rose-300">🟥 非イン逆転 45%</span>
             </div>
+            <div class="pt-2 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span class="text-teal-300 font-bold text-[11px]">📏 想定スリット隊形を変更:</span>
+              <select id="manualSlitFormation" onchange="runSimulation()" class="font-bold text-teal-200 flex-1 min-w-[200px]">
+                <option value="auto" selected>🤖 AI自動判定（想定STから自動分類）</option>
+                <option value="flat">📏 横一線・揃い（イン逃げ優位）</option>
+                <option value="in_lead">🚀 イン先制（1CトップST先マイ）</option>
+                <option value="c2_wall_collapse">💥 2C凹み・壁崩壊（3C攻め絶好）</option>
+                <option value="center_protrude_3">⚡ 3コース覗き（3Cまくり・捲差）</option>
+                <option value="center_protrude_4">⚡ 4カド覗き（カド一撃）</option>
+                <option value="outer_dash">🌊 ダッシュ勢一気先行（4〜6C攻め）</option>
+                <option value="c1_late">⚠️ イン凹み（非イン逆転濃厚）</option>
+              </select>
+            </div>
           </div>
           <!-- 🖼️ 高精細スリット隊形画像 ＆ 1マーク展開画像ジェネレーター（ワンタップ画像コピー＆PNG保存対応） -->
           <div class="bg-slate-900 border-2 border-emerald-500/40 rounded-xl p-3 space-y-3">
@@ -1434,7 +1441,7 @@ ULTIMATE_HTML_TEMPLATE = r"""<!doctype html>
                   <th class="py-1">進入</th>
                   <th class="py-1">艇・選手名</th>
                   <th class="py-1 text-center">複合機力</th>
-                  <th class="py-1 text-right">展示/想定ST</th>
+                  <th class="py-1 text-right">節・展→想定ST</th>
                   <th class="py-1 text-right">統合1着率</th>
                   <th class="py-1 text-right">3連対率</th>
                   <th class="py-1 text-right">統合指数</th>
@@ -3164,16 +3171,36 @@ const UIManager = {
           const compositeMotorBonus = ((motorComposite.score - 50.0) * 0.45) * ((cw.wm + cw.we) * 0.5);
           const totalExBonus = exRankScore + oriRankScore + visScore + compositeMotorBonus;
 
-          // 高度ST予測モデル（平均ST + 展示STアジャスト回帰 + コース別傾向 + F持ち + 風向風速 + 開催日目/グレード心理 + 伸び足）
-          const rawExSt = Number.isFinite(b.seriesSt) ? b.seriesSt : effAvgSt;
+          // 高度ST予測モデル（通算/G1平均ST + 今節平均ST + 展示STアジャスト回帰 + コース別傾向 + F持ち + 風向風速 + 開催日目/グレード心理 + 伸び足）
+          const hasSeriesSt = Number.isFinite(b.seriesSt) && (b.seriesStCount === undefined || b.seriesStCount > 0);
+          const seriesAvgSt = hasSeriesSt ? b.seriesSt : effAvgSt;
+          const hasExSt = Number.isFinite(b.exSt);
+          const rawExSt = hasExSt ? b.exSt : seriesAvgSt;
           let adjExSt = rawExSt;
           if (rawExSt < 0.08) adjExSt = effAvgSt * 0.55 + (rawExSt + 0.05) * 0.45;
           else if (rawExSt > 0.21) adjExSt = effAvgSt * 0.65 + rawExSt * 0.35;
 
+          const sDayForSt = Number(document.getElementById("seriesDay")?.value || 4);
           let baseSt = 0.15;
-          if (af.avgSt && af.seriesSt) baseSt = effAvgSt * Math.max(0.45, wBase) + adjExSt * Math.min(0.55, wSeries);
-          else if (af.seriesSt) baseSt = adjExSt;
-          else if (af.avgSt) baseSt = effAvgSt;
+          if (af.avgSt && af.seriesSt) {
+            if (hasExSt && hasSeriesSt && sDayForSt >= 2) {
+              const wSer = sDayForSt >= 4 ? 0.46 : 0.34;
+              const wEx = 0.22;
+              const wAvg = 1.0 - wSer - wEx;
+              baseSt = effAvgSt * wAvg + seriesAvgSt * wSer + adjExSt * wEx;
+            } else if (hasExSt) {
+              baseSt = effAvgSt * 0.70 + adjExSt * 0.30;
+            } else if (hasSeriesSt && sDayForSt >= 2) {
+              const wSer = Math.min(0.60, wSeries);
+              baseSt = effAvgSt * (1.0 - wSer) + seriesAvgSt * wSer;
+            } else {
+              baseSt = effAvgSt;
+            }
+          } else if (af.seriesSt) {
+            baseSt = hasExSt ? (seriesAvgSt * 0.65 + adjExSt * 0.35) : seriesAvgSt;
+          } else if (af.avgSt) {
+            baseSt = effAvgSt;
+          }
 
           const courseStOffset = [0, -0.008, 0.001, -0.005, -0.006, 0.004, 0.011][courseNo] || 0;
           baseSt += courseStOffset;
@@ -4329,9 +4356,9 @@ const UIManager = {
           const mScore = Number(obj.motorComposite ?? b.motorBi ?? 35);
           const mRank = mScore >= 72 ? "S" : mScore >= 58 ? "A" : mScore >= 44 ? "B" : "C";
           const mCls = mRank === "S" ? "bg-amber-400 text-slate-950" : mRank === "A" ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40" : "bg-slate-800 text-slate-300";
-          const exStVal = Number.isFinite(b.seriesSt) ? b.seriesSt : (Number.isFinite(b.avgSt) ? b.avgSt : 0.15);
-          const predStVal = Number.isFinite(obj.expectedSt) ? obj.expectedSt : exStVal;
-          const exStStr = `.${Math.round(exStVal * 100).toString().padStart(2, "0")}`;
+          const serStStr = Number.isFinite(b.seriesSt) ? `.${Math.round(b.seriesSt * 100).toString().padStart(2, "0")}` : "-";
+          const exStStr = Number.isFinite(b.exSt) ? `.${Math.round(b.exSt * 100).toString().padStart(2, "0")}` : "-";
+          const predStVal = Number.isFinite(obj.expectedSt) ? obj.expectedSt : (Number.isFinite(b.seriesSt) ? b.seriesSt : 0.15);
           const predStStr = `.${Math.round(predStVal * 100).toString().padStart(2, "0")}`;
           const isManual = b.manualTactic && b.manualTactic !== "auto";
           const rankIcon = idx === 0 ? "🥇" : idx === 1 ? "🥈" : idx === 2 ? "🥉" : "";
@@ -4349,7 +4376,7 @@ const UIManager = {
                 <span class="text-[10px] font-mono text-slate-400 ml-0.5">${Number(b.exTime || 6.80).toFixed(2)}</span>
               </td>
               <td class="py-1.5 text-right font-mono text-[10px]">
-                <span class="text-slate-400">${exStStr}</span>→<span class="font-bold text-teal-300">${predStStr}</span>
+                <span class="text-slate-400">節${serStStr}/展${exStStr}</span>→<span class="font-bold text-teal-300">${predStStr}</span>
               </td>
               <td class="py-1.5 text-right font-mono font-black ${winPct >= 40 ? "text-sky-300" : winPct >= 18 ? "text-amber-300" : "text-slate-300"}">${winPct.toFixed(1)}%</td>
               <td class="py-1.5 text-right font-mono text-slate-300">${triPct.toFixed(1)}%</td>
