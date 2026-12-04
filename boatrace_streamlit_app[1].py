@@ -2372,10 +2372,10 @@ const UIManager = {
             activeScopeLabel = `⚖️ 3層ブレンド（${sSpecific ? `節:${sSpecific.count}R` : "節なし"} ＋ ${vSpecific ? `${vName}:${vSpecific.count}R` : `${vName}:0R`} ＋ 全体:${parsed.sampleCount || 1}R）`;
           }
 
-          document.getElementById("w_course").value = activeWeights.w_course ?? 100;
-          document.getElementById("w_exhibit").value = activeWeights.w_exhibit ?? 100;
-          document.getElementById("w_motor").value = activeWeights.w_motor ?? 100;
-          document.getElementById("w_slit").value = activeWeights.w_slit ?? 100;
+          if (document.getElementById("w_course")) document.getElementById("w_course").value = activeWeights.w_course ?? 100;
+          if (document.getElementById("w_exhibit")) document.getElementById("w_exhibit").value = activeWeights.w_exhibit ?? 100;
+          if (document.getElementById("w_motor")) document.getElementById("w_motor").value = activeWeights.w_motor ?? 100;
+          if (document.getElementById("w_slit")) document.getElementById("w_slit").value = activeWeights.w_slit ?? 100;
 
           learnedBias = {
             ...activeBias,
@@ -2414,10 +2414,10 @@ const UIManager = {
       }
 
       function setWeightPreset(c, e, m, s) {
-        document.getElementById("w_course").value = c;
-        document.getElementById("w_exhibit").value = e;
-        document.getElementById("w_motor").value = m;
-        document.getElementById("w_slit").value = s;
+        if (document.getElementById("w_course")) document.getElementById("w_course").value = c;
+        if (document.getElementById("w_exhibit")) document.getElementById("w_exhibit").value = e;
+        if (document.getElementById("w_motor")) document.getElementById("w_motor").value = m;
+        if (document.getElementById("w_slit")) document.getElementById("w_slit").value = s;
         runSimulation();
       }
 
@@ -2496,9 +2496,9 @@ const UIManager = {
 
       function applyServerData(data) {
         if (!data || data.status !== "ok" || !data.boats) return false;
-        if (data.meta?.jcd) document.getElementById("venueSelect").value = data.meta.jcd;
-        if (data.meta?.rno) document.getElementById("raceNoSelect").value = String(data.meta.rno);
-        if (data.meta?.raceGrade) {
+        if (data.meta?.jcd && document.getElementById("venueSelect")) document.getElementById("venueSelect").value = data.meta.jcd;
+        if (data.meta?.rno && document.getElementById("raceNoSelect")) document.getElementById("raceNoSelect").value = String(data.meta.rno);
+        if (data.meta?.raceGrade && document.getElementById("raceGradeSelect")) {
           const gVal = ["SG", "PG1", "G1", "G2", "G3"].includes(data.meta.raceGrade) ? data.meta.raceGrade : "ippan";
           document.getElementById("raceGradeSelect").value = gVal;
         }
@@ -2543,7 +2543,7 @@ const UIManager = {
         const payStr = settledPayoutInfo?.payout3t ? ` ｜ 確定3連単配当: ${settledPayoutInfo.payout3t.toLocaleString()}円` : (oddsCount > 0 ? ` ｜ 3連単オッズ${oddsCount}通り自動取得済` : "");
         const names = [1,2,3,4,5,6].map(i => `${i}.${boatsData[i].name}`).join(" / ");
         const gLabel = data.meta?.raceGrade ? `[${data.meta.raceGrade}] ` : "";
-        document.getElementById("fetchStatus").textContent = `✅ 公式反映済 ${gLabel}：${names}${payStr}`;
+        if (document.getElementById("fetchStatus")) document.getElementById("fetchStatus").textContent = `✅ 公式反映済 ${gLabel}：${names}${payStr}`;
         onVenueChange();
         renderBoatCards();
         runSimulation();
@@ -3560,7 +3560,7 @@ const UIManager = {
           }
         }
         const m1Scenario = apply1MScenarioAdjustment(courseEval, kadoCourse, slitFormation);
-        const currentSeriesName = (document.getElementById("raceSeriesInput")?.value || "").trim();
+        const currentSeriesName = (document.getElementById("raceSeriesInput")?.value || INITIAL_SERVER_DATA?.meta?.seriesName || "").trim();
         const simV3 = SimulationV3.runBayesianEngine(
           courseEval, venue, kadoCourse,
           { windDir, windSpeed, wave, tide, deepIn, seriesKey: currentSeriesName ? `${venue.name}｜${currentSeriesName}` : "" },
@@ -7950,4 +7950,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-   
