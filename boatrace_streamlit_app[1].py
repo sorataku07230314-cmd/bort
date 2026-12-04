@@ -1259,6 +1259,7 @@ ULTIMATE_HTML_TEMPLATE = r"""<!doctype html>
             </div>
             <div id="verdictHeadline" class="text-base font-black text-white leading-snug">計算中...</div>
             <div id="verdictReason" class="text-xs text-slate-300 leading-relaxed"></div>
+            <div id="verdictConfidenceDetail" class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-1 text-[10px] font-mono"></div>
             <div class="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden flex">
               <div id="verdictBarIn" class="bg-sky-400 h-full transition-all" style="width: 55%"></div>
               <div id="verdictBarNonIn" class="bg-rose-500 h-full transition-all" style="width: 45%"></div>
@@ -3581,6 +3582,8 @@ const UIManager = {
         if (barNonInEl) barNonInEl.style.width = `${simV3.nonInPct}%`;
         if (pctInEl) pctInEl.textContent = `🟦 イン逃げ ${simV3.inEscapePct}%`;
         if (pctNonInEl) pctNonInEl.textContent = `🟥 非イン逆転 ${simV3.nonInPct}%`;
+        simV3.confidence = computePredictionConfidence(simV3, courseEval, { windSpeed, wave });
+        renderConfidenceBadge(simV3.confidence);
 
         drawSlitCanvas(courseEval, kadoCourse, venue, raceNo, raceGrade, windDir, windSpeed);
         drawFirstMarkCanvas(courseEval, kadoCourse, venue, raceNo, raceGrade, windDir, windSpeed, kimariteStats);
@@ -4660,6 +4663,87 @@ const UIManager = {
         }
       };
 
+
+      function computePredictionConfidence(simV3, courseEval, ctx) {
+        if (!simV3 || !courseEval) return { score: 50, rank: "B", stars: "★★★☆☆", label: "標準", colorCls: "bg-slate-800 text-slate-200 border-slate-600", sub: [] };
+        const arr = Object.values(courseEval);
+        const sortedWin = [...arr].sort((a, b) => (b.unifiedWinPct || 0) - (a.unifiedWinPct || 0));
+        const top1 = sortedWin[0]?.unifiedWinPct || 30;
+        const top2 = sortedWin[1]?.unifiedWinPct || 20;
+        const winGap = Math.max(0, top1 - top2);
+
+        // ① 展開明確度 (0〜35点): エントロピーが低く最有力展開に集中するほど高い
+        const topScProb = simV3.scenarioRanking?.[0]?.prob || 35;
+        const clarityPt = Math.round(Math.max(4, Math.min(35, (topScProb - 22) * 0.52 + Math.max(0, 2.3 - (simV3.entropy || 1.8)) * 9)));
+
+        // ② ST安定度 (0〜25点): 1Cと有力攻め艇のSTブレ幅(std)が小さく荒天でないほど高い
+        const avgStd = arr.reduce((s, x) => s + (x.stDist?.std || 0.032), 0) / 6;
+        let stStabPt = Math.round(25 - Math.max(0, (avgStd - 0.018) * 420));
+        if ((ctx?.windSpeed || 0) >= 6) stStabPt -= 4;
+        if ((ctx?.wave || 0) >= 6) stStabPt -= 3;
+        stStabPt = Math.max(4, Math.min(25, stStabPt));
+
+        // ③ 軸の優位差 (0〜25点): 1着候補が2番手よりどれだけ抜けているか
+        const gapPt = Math.round(Math.max(3, Math.min(25, winGap * 0.58)));
+
+        // ④ データ充実度 (0〜15点): 展示ST・ライブオッズ・今節STの揃い具合
+        const hasExStCount = arr.filter(x => Number.isFinite(x.b?.exSt)).length;
+        const hasSeriesStCount = arr.filter(x => Number.isFinite(x.b?.seriesSt)).length;
+        const hasLiveOdds = (typeof liveOddsMap !== "undefined" && liveOddsMap && Object.keys(liveOddsMap).length >= 10);
+        const dataPt = Math.round(Math.min(15, (hasExStCount / 6) * 7 + (hasSeriesStCount / 6) * 4 + (hasLiveOdds ? 4 : 0)));
+
+        const score = Math.max(15, Math.min(98, clarityPt + stStabPt + gapPt + dataPt));
+        let rank, stars, label, colorCls;
+        if (score >= 82) {
+          rank = "S"; stars = "★★★★★"; label = "鉄板・勝負"; colorCls = "bg-amber-400 text-slate-950 border-amber-300";
+        } else if (score >= 70) {
+          rank = "A"; stars = "★★★★☆"; label = "自信あり"; colorCls = "bg-sky-500 text-slate-950 border-sky-300";
+        } else if (score >= 56) {
+          rank = "B"; stars = "★★★☆☆"; label = "標準・展開次第"; colorCls = "bg-emerald-500/25 text-emerald-200 border-emerald-400/60";
+        } else if (score >= 42) {
+          rank = "C"; stars = "★★☆☆☆"; label = "難解・穴注意"; colorCls = "bg-amber-950 text-amber-300 border-amber-500/60";
+        } else {
+          rank = "D"; stars = "★☆☆☆☆"; label = "超混戦・見推奨"; colorCls = "bg-rose-950 text-rose-300 border-rose-500/60";
+        }
+
+        return {
+          score, rank, stars, label, colorCls,
+          sub: [
+            { name: "展開明確", val: clarityPt, max: 35 },
+            { name: "ST安定", val: stStabPt, max: 25 },
+            { name: "軸優位差", val: gapPt, max: 25 },
+            { name: "データ量", val: dataPt, max: 15 }
+          ]
+        };
+      }
+
+      function renderConfidenceBadge(conf) {
+        if (!conf) return;
+        const badgeEl = document.getElementById("verdictConfidenceBadge");
+        if (badgeEl) {
+          badgeEl.className = `text-[11px] font-mono font-black px-2 py-0.5 rounded border ${conf.colorCls}`;
+          badgeEl.textContent = `自信度 ${conf.rank}（${conf.score}点）${conf.stars} ${conf.label}`;
+        }
+        const detailEl = document.getElementById("verdictConfidenceDetail");
+        if (detailEl && Array.isArray(conf.sub)) {
+          detailEl.innerHTML = conf.sub.map(s => {
+            const pct = Math.round((s.val / s.max) * 100);
+            const barCls = pct >= 75 ? "bg-sky-400" : pct >= 50 ? "bg-emerald-400" : "bg-amber-400";
+            return `
+              <div class="bg-slate-950/80 border border-slate-800 rounded px-2 py-1">
+                <div class="flex justify-between text-[9px] text-slate-400">
+                  <span>${s.name}</span>
+                  <span class="text-slate-200 font-bold">${s.val}/${s.max}</span>
+                </div>
+                <div class="w-full h-1 bg-slate-800 rounded-full overflow-hidden mt-0.5">
+                  <div class="${barCls} h-full rounded-full" style="width:${pct}%"></div>
+                </div>
+              </div>
+            `;
+          }).join("");
+        }
+      }
+
       function renderScenarioRanking(simV3) {
         const body = document.getElementById("scenarioRankingBody");
         const badge = document.getElementById("scenarioEntropyBadge");
@@ -5379,6 +5463,8 @@ const UIManager = {
             topWinBoatId: topWinObj?.boatId || 1,
             topExBoatId: exBest?.boatId || 1,
             topScenario: window.lastSimV3?.scenarioRanking?.[0]?.id || "nige",
+            confidenceRank: window.lastSimV3?.confidence?.rank || "B",
+            confidenceScore: window.lastSimV3?.confidence?.score || 50,
             topCombos: bets.slice(0, 6).map(x => x.combo),
             savedAt: new Date().toISOString()
           }));
@@ -5398,6 +5484,7 @@ const UIManager = {
           `■ 1. 水面・気象環境 ＆ グレード適用基準`,
           `・水面特性: ${venue.name}（${venue.desc}）`,
           `・気象条件: ${windLabel} ／ 波高${wave}cm ／ ${tideLabel}`,
+          `・予想自信度: ランク${window.lastSimV3?.confidence?.rank || "B"}（${window.lastSimV3?.confidence?.score || 50}点 ${window.lastSimV3?.confidence?.stars || "★★★☆☆"} ／ ${window.lastSimV3?.confidence?.label || "標準"}）`,
           g1ReportLine,
           ``,
           `■ 2. 進入隊形・コース別攻め成功率 ＆ 直前展示ピックアップ`,
