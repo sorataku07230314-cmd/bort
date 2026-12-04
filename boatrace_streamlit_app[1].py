@@ -2137,7 +2137,7 @@ const UIManager = {
         const m1MakuriAtkCnt = list.filter(x => ["center_makuri_atk", "center_nosqueeze_atk", "c2_makuri_atk", "clash_wait"].includes(x.firstMarkPat) || x.kimarite === "makuri").length;
         const sashiCnt = list.filter(x => x.kimarite === "sashi").length;
         const makurisashiCnt = list.filter(x => x.kimarite === "makurisashi" || ["center_ms_atk", "outer_ms_atk"].includes(x.firstMarkPat)).length;
-        const dochuOvertakeCnt = list.filter(x => x.dochuType && x.dochuType !== "none").length;
+        const dochuOvertakeCnt = list.filter(x => x.dochuType && x.dochuType !== "none" && x.dochuType !== "accident_freeze").length;
         const turnPowerCnt = list.filter(x => x.dochuReason === "turn_power" || x.dochuReason === "racer_skill").length;
         const clashWaitCnt = list.filter(x => x.firstMarkPat === "clash_wait").length;
         const thirdMissCnt = list.filter(x => x.missedThirdOnly).length;
@@ -2446,7 +2446,7 @@ const UIManager = {
             qList.innerHTML = parsed.recentLogs.slice(0, 8).map((item, idx) =>
               `<div class="flex items-center justify-between bg-slate-900 px-2 py-1 rounded border border-slate-800">` +
               `<span>#${parsed.sampleCount - idx} <strong>${item.venue}${item.raceNo}R</strong>${item.seriesName ? ` <span class="text-[10px] text-indigo-300">[${item.seriesName}]</span>` : ""} 確定:<strong class="text-teal-300 font-mono">${item.actualCombo}</strong> (${item.kimariteName})</span>` +
-              `<span class="text-[10px] text-amber-300">1M:${item.firstMarkPat || "-"} ／ 道中:${item.dochuType === "none" ? "1M通り" : item.dochuType}</span>` +
+              `<span class="text-[10px] text-amber-300">1M:${item.firstMarkPat || "-"} ／ 道中:${item.dochuType === "none" ? "1M通り" : (item.dochuType === "accident_freeze" ? "🚩転覆・着順固定" : item.dochuType)}</span>` +
               `</div>`
             ).join("");
           }
@@ -6637,7 +6637,8 @@ EMBEDDED_REVIEWER_HTML = r"""<!doctype html>
                     <option value="overtake_2nd">🔄 2着が道中逆転(2番手競り・2M逆転)</option>
                     <option value="overtake_3rd">🔄 3着が道中逆転(道中追い上げ・3番手逆転)</option>
                     <option value="overtake_both">🔄 2・3着ともに道中で入れ替わり(混戦)</option>
-                    <option value="accident">⚠️ キャビり・不良航法・転覆等で変動</option>
+                    <option value="accident_freeze">🚩 転覆・落水等で航走規制（追い越し禁止・着順変わらず確定）</option>
+                    <option value="accident">⚠️ キャビり・不良航法・転覆等で着順変動</option>
                   </select>
                 </div>
                 <div>
@@ -6648,6 +6649,7 @@ EMBEDDED_REVIEWER_HTML = r"""<!doctype html>
                     <option value="2m_mistake">🌊 2マークで先行艇がツケマイ失敗・流れ</option>
                     <option value="racer_skill">🎓 選手の道中さばき・実力(G1勝率)差</option>
                     <option value="bad_water">💨 波・うねり・強風でのターン乱れ</option>
+                    <option value="capsize_freeze">🚩 転覆・落水・アクシデントによる航走規制（追い越し禁止・着順固定）</option>
                   </select>
                 </div>
               </div>
@@ -7418,13 +7420,16 @@ EMBEDDED_REVIEWER_HTML = r"""<!doctype html>
         const dochuReason = document.getElementById("dochuReason")?.value || "none";
 
         const dochuChangedBoats = boatsArr.filter(x => (x.m1Rank ?? x.rank) !== x.rank);
-        const dochuSummaryText = (dochuType === "none" && m1Combo === actualCombo)
+        const isAccidentFreeze = (dochuType === "accident_freeze" || dochuReason === "capsize_freeze");
+        const dochuSummaryText = isAccidentFreeze
+          ? `🚩 転覆・落水等による航走規制（追い越し禁止）のため、事故発生時点の隊形（${actualCombo}）のまま着順変動なしで確定しました（道中逆転の機会なし・参考外）。`
+          : (dochuType === "none" && m1Combo === actualCombo)
           ? `1周1マーク出口隊形 <strong>[${m1Combo}]</strong> のまま道中逆転なく確定（純粋な1Mスジ決着）。`
           : `1周1マーク出口時点では <strong>[${m1Combo}]</strong> でしたが、道中（1周2M以降）で <strong>[${actualCombo}]</strong> へ着順が入れ替わりました（${dochuChangedBoats.map(x => `${x.id}号艇:${x.m1Rank ?? x.rank}番手→${x.rank}着`).join(" / ")}）。${isM1Hit && !isHit ? "<span class=\"text-amber-300 font-bold\">★あなたの事前買い目は『1マーク出口時点では的中』していたため、1M展開読み自体は正解です！道中の機力（出足・回り足）差のみ補正します。</span>" : ""}`;
 
         const _has1st2nd = userBets.some(c => { const [a, b] = c.split("-").map(Number); return a === f1 && b === f2; });
         const missDiag = analyzeMissReasons({
-          f1, f2, f3, kimarite, isHit, isM1Hit, has1st2nd: _has1st2nd, firstMarkPat, dochuType, boatsArr, venue, raceNo
+          f1, f2, f3, kimarite, isHit, isM1Hit, has1st2nd: _has1st2nd, firstMarkPat, dochuType, dochuReason, boatsArr, venue, raceNo
         });
         const missBoxEl = document.getElementById("missReasonAnalysisBox");
         if (missBoxEl) {
@@ -7551,7 +7556,7 @@ EMBEDDED_REVIEWER_HTML = r"""<!doctype html>
       }
 
       function analyzeMissReasons(params) {
-        const { f1, f2, f3, kimarite, isHit, isM1Hit, has1st2nd, firstMarkPat, dochuType, boatsArr, venue, raceNo } = params;
+        const { f1, f2, f3, kimarite, isHit, isM1Hit, has1st2nd, firstMarkPat, dochuType, dochuReason, boatsArr, venue, raceNo } = params;
         const reasons = [];
         let lastPred = null;
         try {
@@ -7591,8 +7596,14 @@ EMBEDDED_REVIEWER_HTML = r"""<!doctype html>
           });
         }
 
-        // 3. 道中逆転
-        if ((dochuType && dochuType !== "none") || (isM1Hit && !isHit)) {
+        // 3. 転覆・航走規制（着順変わらず）または道中逆転
+        if (dochuType === "accident_freeze" || dochuReason === "capsize_freeze") {
+          reasons.push({
+            code: "accident_freeze",
+            label: "🚩 転覆・航走規制（着順固定）",
+            detail: "転覆・落水等による航走規制（追い越し禁止）のため事故時点の着順のまま確定（道中での逆転・追い上げ機会なし／参考外）"
+          });
+        } else if ((dochuType && dochuType !== "none") || (isM1Hit && !isHit)) {
           reasons.push({
             code: "dochu_reversal",
             label: "🔄 道中逆転",
@@ -7705,7 +7716,7 @@ EMBEDDED_REVIEWER_HTML = r"""<!doctype html>
           isM1Hit,
           missedThirdOnly: !isHit && has1st2nd,
           stDiffKado,
-          missReasons: analyzeMissReasons({ f1, f2, f3, kimarite, isHit, isM1Hit, has1st2nd, firstMarkPat, dochuType, boatsArr, venue, raceNo }).reasons.map(r => r.code)
+          missReasons: analyzeMissReasons({ f1, f2, f3, kimarite, isHit, isM1Hit, has1st2nd, firstMarkPat, dochuType, dochuReason, boatsArr, venue, raceNo }).reasons.map(r => r.code)
         });
         try {
           safeSetStorage("BOATRACE_REVIEW_LOGS", JSON.stringify(reviewLogs));
@@ -7727,7 +7738,7 @@ EMBEDDED_REVIEWER_HTML = r"""<!doctype html>
         const makuriCnt = list.filter(x => x.kimarite === "makuri").length;
         const makurisashiCnt = list.filter(x => x.kimarite === "makurisashi" || ["center_ms_atk", "outer_ms_atk"].includes(x.firstMarkPat)).length;
         const thirdMissCnt = list.filter(x => x.missedThirdOnly).length;
-        const dochuOvertakeCnt = list.filter(x => x.dochuType && x.dochuType !== "none").length;
+        const dochuOvertakeCnt = list.filter(x => x.dochuType && x.dochuType !== "none" && x.dochuType !== "accident_freeze").length;
         const turnPowerCnt = list.filter(x => x.dochuReason === "turn_power" || x.dochuReason === "racer_skill").length;
         const clashWaitCnt = list.filter(x => x.firstMarkPat === "clash_wait").length;
         const m1MakuriAtkCnt = list.filter(x => ["center_makuri_atk", "center_nosqueeze_atk", "c2_makuri_atk", "clash_wait"].includes(x.firstMarkPat) || x.kimarite === "makuri").length;
@@ -7887,7 +7898,7 @@ EMBEDDED_REVIEWER_HTML = r"""<!doctype html>
               <span class="text-[10px] text-slate-400">[${item.kimariteName}]</span>
             </div>
             <div class="font-mono text-[10px] ${item.dochuType && item.dochuType !== "none" ? "text-sky-300" : "text-slate-400"}">
-              1M:${item.m1Combo || item.actualCombo} ｜ ${item.dochuType && item.dochuType !== "none" ? "道中逆転あり" : "1Mスジ通り"}
+              1M:${item.m1Combo || item.actualCombo} ｜ ${item.dochuType === "accident_freeze" ? "🚩転覆・着順固定" : (item.dochuType && item.dochuType !== "none" ? "道中逆転あり" : "1Mスジ通り")}
             </div>
           </div>
         `).join("");
