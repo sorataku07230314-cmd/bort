@@ -208,13 +208,14 @@ def detect_race_day_from_soup(soup: BeautifulSoup) -> tuple[int, str]:
     def parse_day_text(txt: str):
         t = normalize_text(txt)
         if "最終日" in t:
-            return 6, "最終日"
+            tab_cnt = len(soup.select("ul.tab2_tabs li"))
+            return (7, "最終日(7日目)") if tab_cnt >= 7 else (6, "最終日")
         if "初日" in t:
             return 1, "初日"
         m = re.search(r"([1-7])日目", t)
         if m:
             d = int(m.group(1))
-            return min(6, max(1, d)), f"{d}日目"
+            return min(7, max(1, d)), f"{d}日目"
         return None
 
     for sel in (
@@ -585,6 +586,8 @@ def fetch_race_data_from_official(hd: str, jcd: str, rno: int) -> dict:
                 data["env"]["windSpeed"] = int(wind_m.group(1))
             if wave_m:
                 data["env"]["wave"] = int(wave_m.group(1))
+            data["env"]["stabilizer"] = ("安定板" in bef_text)
+            data["env"]["shortenedLaps"] = ("周回短縮" in bef_text or "2周レース" in bef_text or "２周" in bef_text)
 
             data["meta"]["beforeInfo"] = {
                 "pageLoaded": True,
@@ -1114,7 +1117,8 @@ ULTIMATE_HTML_TEMPLATE = r"""<!doctype html>
                 <select id="seriesDay" onchange="runSimulation()" class="w-full">
                   <option value="1">初日(通算100%)</option><option value="2">2日目(節間30%)</option>
                   <option value="3">3日目(節間55%)</option><option value="4">4日目(節間65%)</option>
-                  <option value="5">5日目(節間75%)</option><option value="6" selected>最終日(節間85%)</option>
+                  <option value="5">5日目(節間75%)</option><option value="6" selected>6日目/最終日(節間82%)</option>
+                  <option value="7">7日目/7日間最終日(節間88%)</option>
                 </select>
               </div>
               <div>
@@ -1138,6 +1142,19 @@ ULTIMATE_HTML_TEMPLATE = r"""<!doctype html>
                 </select>
               </div>
             </div>
+            <div class="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-800/80 text-[11px]">
+              <span class="text-slate-400 font-bold">特別レース条件:</span>
+              <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-950 border border-cyan-500/40 text-cyan-200 cursor-pointer hover:bg-cyan-950/40 select-none">
+                <input type="checkbox" id="stabilizerPlate" onchange="runSimulation()" class="accent-cyan-400" />
+                <span class="font-bold">🛟 安定板使用</span>
+                <span class="text-[10px] text-slate-400 hidden sm:inline">（伸び差縮小・イン/出足重視）</span>
+              </label>
+              <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-950 border border-amber-500/40 text-amber-200 cursor-pointer hover:bg-amber-950/40 select-none">
+                <input type="checkbox" id="shortenedLaps" onchange="runSimulation()" class="accent-amber-400" />
+                <span class="font-bold">⏩ 周回短縮（2周戦）</span>
+                <span class="text-[10px] text-slate-400 hidden sm:inline">（道中逆転減・1M先行重視）</span>
+              </label>
+            </div>
             <div id="g1RuleNoticeBar" class="bg-amber-950/60 border border-amber-500/40 rounded-lg px-2.5 py-1 text-[11px] text-amber-200 flex items-center justify-between">
               <span>🏆 <strong>G1以上限定成績モード有効：</strong>一般戦・G3でのB級相手の勝率・コース実績を除外し、<strong>G1以上の記念成績（G1勝率・G1コース1着/3連対率・G1平均ST）のみ</strong>を適用しています。</span>
             </div>
@@ -1155,6 +1172,7 @@ ULTIMATE_HTML_TEMPLATE = r"""<!doctype html>
               <h2 class="text-xs font-bold text-rose-400">② 進入コース変化 ＆ カド設定</h2>
               <div class="flex flex-wrap gap-1 text-[11px]">
                 <button onclick="setCoursePreset([1,2,3,4,5,6], 4, 'normal')" class="bg-slate-800 hover:bg-slate-700 px-2 py-0.5 rounded">枠なり(4カド)</button>
+                <button onclick="setCoursePreset([1,2,3,4,5,6], 2, 'normal')" class="bg-fuchsia-950 text-fuchsia-300 border border-fuchsia-700/50 px-2 py-0.5 rounded font-bold">2角(1/23456)</button>
                 <button onclick="setCoursePreset([1,2,3,4,5,6], 3, 'normal')" class="bg-rose-950 text-rose-300 border border-rose-700/50 px-2 py-0.5 rounded">3カド(12/3456)</button>
                 <button onclick="setCoursePreset([1,2,3,4,5,6], 5, 'normal')" class="bg-slate-800 hover:bg-slate-700 px-2 py-0.5 rounded">5カド(1234/56)</button>
                 <button onclick="setCoursePreset([1,6,2,3,4,5], 4, 'deep')" class="bg-amber-950 text-amber-300 border border-amber-700/50 px-2 py-0.5 rounded">6前付け深イン</button>
@@ -1165,7 +1183,7 @@ ULTIMATE_HTML_TEMPLATE = r"""<!doctype html>
               <div class="flex items-center justify-between bg-slate-950/60 px-2 py-1 rounded border border-slate-800">
                 <span class="text-slate-400 text-[11px]">カド位置</span>
                 <select id="kadoCourse" onchange="runSimulation()" class="font-bold text-rose-400">
-                  <option value="3">3コース(3カド)</option><option value="4" selected>4コース(標準4カド)</option>
+                  <option value="2">2コース(2角・1対5)</option><option value="3">3コース(3カド)</option><option value="4" selected>4コース(標準4カド)</option>
                   <option value="5">5コース(5カド)</option><option value="6">6コース(6カド)</option><option value="7">オールスロー</option>
                 </select>
               </div>
@@ -1477,6 +1495,28 @@ ULTIMATE_HTML_TEMPLATE = r"""<!doctype html>
             </div>
             <div id="copyBetsToast" class="hidden text-[11px] text-emerald-300 bg-emerald-950/70 border border-emerald-700/50 rounded px-2 py-1">
               推奨買い目をコピーしました！
+            </div>
+            <div id="userMarksBar" class="bg-slate-950/95 border border-amber-500/50 rounded-xl px-2.5 py-2 space-y-2 mb-2">
+              <div class="flex flex-wrap items-center justify-between gap-1.5">
+                <span class="text-[11px] font-black text-amber-300">🎯 自分の予想印（◎○▲△×）を中心に予想＆買い目を再構成</span>
+                <div class="flex items-center gap-1.5">
+                  <select id="userMarkModeSelect" onchange="runSimulation()" class="text-[10px] font-bold text-amber-200 bg-slate-900 border border-amber-500/40 rounded px-1.5 py-0.5">
+                    <option value="mark_center" selected>🎯 印中心（◎軸・相手優先）</option>
+                    <option value="honmei_1st">🔒 ◎アタマ固定（1着固定）</option>
+                    <option value="honmei_12">🤝 ◎1・2着軸流し</option>
+                  </select>
+                  <button type="button" id="btnResetMarks" onclick="resetUserMarks()" class="text-[10px] bg-slate-800 hover:bg-slate-700 text-slate-300 px-2 py-0.5 rounded border border-slate-700">🔄 印リセット</button>
+                </div>
+              </div>
+              <div class="grid grid-cols-3 sm:grid-cols-6 gap-1.5 text-[11px]">
+                <div class="flex items-center justify-between gap-1 px-1.5 py-1 rounded border border-slate-700 bg-slate-900"><span class="boat-1 w-4 h-4 rounded text-[10px] font-black flex items-center justify-center shrink-0">1</span><select id="userMark_1" onchange="runSimulation()" class="w-full text-[11px] font-bold bg-slate-950 text-white border border-slate-700 rounded px-1 py-0.5"><option value="">—</option><option value="honmei">◎本命</option><option value="taikou">○対抗</option><option value="tana">▲単穴</option><option value="renka">△連下</option><option value="elim">×消し</option></select></div>
+                <div class="flex items-center justify-between gap-1 px-1.5 py-1 rounded border border-slate-700 bg-slate-900"><span class="boat-2 w-4 h-4 rounded text-[10px] font-black flex items-center justify-center shrink-0">2</span><select id="userMark_2" onchange="runSimulation()" class="w-full text-[11px] font-bold bg-slate-950 text-white border border-slate-700 rounded px-1 py-0.5"><option value="">—</option><option value="honmei">◎本命</option><option value="taikou">○対抗</option><option value="tana">▲単穴</option><option value="renka">△連下</option><option value="elim">×消し</option></select></div>
+                <div class="flex items-center justify-between gap-1 px-1.5 py-1 rounded border border-slate-700 bg-slate-900"><span class="boat-3 w-4 h-4 rounded text-[10px] font-black flex items-center justify-center shrink-0">3</span><select id="userMark_3" onchange="runSimulation()" class="w-full text-[11px] font-bold bg-slate-950 text-white border border-slate-700 rounded px-1 py-0.5"><option value="">—</option><option value="honmei">◎本命</option><option value="taikou">○対抗</option><option value="tana">▲単穴</option><option value="renka">△連下</option><option value="elim">×消し</option></select></div>
+                <div class="flex items-center justify-between gap-1 px-1.5 py-1 rounded border border-slate-700 bg-slate-900"><span class="boat-4 w-4 h-4 rounded text-[10px] font-black flex items-center justify-center shrink-0">4</span><select id="userMark_4" onchange="runSimulation()" class="w-full text-[11px] font-bold bg-slate-950 text-white border border-slate-700 rounded px-1 py-0.5"><option value="">—</option><option value="honmei">◎本命</option><option value="taikou">○対抗</option><option value="tana">▲単穴</option><option value="renka">△連下</option><option value="elim">×消し</option></select></div>
+                <div class="flex items-center justify-between gap-1 px-1.5 py-1 rounded border border-slate-700 bg-slate-900"><span class="boat-5 w-4 h-4 rounded text-[10px] font-black flex items-center justify-center shrink-0">5</span><select id="userMark_5" onchange="runSimulation()" class="w-full text-[11px] font-bold bg-slate-950 text-white border border-slate-700 rounded px-1 py-0.5"><option value="">—</option><option value="honmei">◎本命</option><option value="taikou">○対抗</option><option value="tana">▲単穴</option><option value="renka">△連下</option><option value="elim">×消し</option></select></div>
+                <div class="flex items-center justify-between gap-1 px-1.5 py-1 rounded border border-slate-700 bg-slate-900"><span class="boat-6 w-4 h-4 rounded text-[10px] font-black flex items-center justify-center shrink-0">6</span><select id="userMark_6" onchange="runSimulation()" class="w-full text-[11px] font-bold bg-slate-950 text-white border border-slate-700 rounded px-1 py-0.5"><option value="">—</option><option value="honmei">◎本命</option><option value="taikou">○対抗</option><option value="tana">▲単穴</option><option value="renka">△連下</option><option value="elim">×消し</option></select></div>
+              </div>
+              <div id="elimStatusText" class="text-[10px] text-slate-400"></div>
             </div>
             <div id="recommendationsContainer" class="space-y-2 max-h-[460px] overflow-y-auto pr-1"></div>
           </div>
@@ -1838,7 +1878,7 @@ const RaceAnalyzer = {
     if (upsetIndex.score >= 68) {
       return { ...RACE_TYPE_DEFINITIONS.extreme_upset, rationale: `荒れ指数${upsetIndex.score}点の波乱レース。インの信頼度低下・F持ちまたは荒天による壁崩壊で外枠の突き抜け・万舟券警戒。` };
     }
-    if (kadoObj.attackType === "makuri" || (kadoObj.expectedSt <= courseEval[kadoCourse - 1].expectedSt - 0.03 && kadoObj.effMakuriRate >= 16.0)) {
+    if (kadoObj.attackType === "makuri" || (kadoObj.expectedSt <= courseEval[Math.max(1, kadoCourse - 1)].expectedSt - 0.03 && kadoObj.effMakuriRate >= 16.0)) {
       return { ...RACE_TYPE_DEFINITIONS.kado_makuri, rationale: `${kadoCourse}カド（${kadoObj.b.name}）がST優勢で内隣が凹み気味。ダッシュの利を生かしたカド一撃まくり強襲に最大警戒。` };
     }
     if (c3.attackType === "makuri" || (c3.expectedSt <= c2.expectedSt - 0.03 && c3.effMakuriRate >= 18.0)) {
@@ -2506,7 +2546,7 @@ const UIManager = {
         }
         if (data.meta?.raceDay) {
           const sdEl = document.getElementById("seriesDay");
-          if (sdEl) sdEl.value = String(Math.min(6, Math.max(1, Number(data.meta.raceDay))));
+          if (sdEl) sdEl.value = String(Math.min(7, Math.max(1, Number(data.meta.raceDay))));
         }
         for (let b = 1; b <= 6; b++) {
           const incoming = data.boats[String(b)] || data.boats[b];
@@ -2535,6 +2575,8 @@ const UIManager = {
         }
         if (Number.isFinite(data.env?.windSpeed)) document.getElementById("windSpeed").value = data.env.windSpeed;
         if (Number.isFinite(data.env?.wave)) document.getElementById("waveHeight").value = data.env.wave;
+        if (document.getElementById("stabilizerPlate") && typeof data.env?.stabilizer === "boolean") document.getElementById("stabilizerPlate").checked = data.env.stabilizer;
+        if (document.getElementById("shortenedLaps") && typeof data.env?.shortenedLaps === "boolean") document.getElementById("shortenedLaps").checked = data.env.shortenedLaps;
         if (data.odds3t && Object.keys(data.odds3t).length > 0) {
           liveOddsMap = data.odds3t;
         }
@@ -3058,7 +3100,7 @@ const UIManager = {
         const kadoCourse = Number(document.getElementById("kadoCourse").value);
         const deepIn = document.getElementById("deepInLevel").value;
 
-        const rawWSeries = { 1: 0.0, 2: 0.3, 3: 0.55, 4: 0.65, 5: 0.75, 6: 0.85 }[day] ?? 0.5;
+        const rawWSeries = { 1: 0.0, 2: 0.3, 3: 0.55, 4: 0.65, 5: 0.75, 6: 0.82, 7: 0.88 }[day] ?? 0.5;
         const wSeries = af.seriesScore ? rawWSeries : 0.0;
         const wBase = 1.0 - wSeries;
 
@@ -3565,7 +3607,13 @@ const UIManager = {
         const currentSeriesName = (document.getElementById("raceSeriesInput")?.value || INITIAL_SERVER_DATA?.meta?.seriesName || "").trim();
         const simV3 = SimulationV3.runBayesianEngine(
           courseEval, venue, kadoCourse,
-          { windDir, windSpeed, wave, tide, deepIn, seriesKey: currentSeriesName ? `${venue.name}｜${currentSeriesName}` : "" },
+          {
+            windDir, windSpeed, wave, tide, deepIn, kadoCourse,
+            stabilizer: !!document.getElementById("stabilizerPlate")?.checked,
+            shortenedLaps: !!document.getElementById("shortenedLaps")?.checked,
+            userMarks: getUserMarks(),
+            seriesKey: currentSeriesName ? `${venue.name}｜${currentSeriesName}` : ""
+          },
           slitFormation, m1Scenario
         );
         window.lastSimV3 = simV3;
@@ -4085,6 +4133,40 @@ const UIManager = {
       //   7. BetEngineV3       (betEngine.js)     : Optimal ticket selection + Ken (見) judgment
       // =========================================================================
 
+
+      function getUserMarks() {
+        const marks = {};
+        const honmei = [], taikou = [], tana = [], renka = [];
+        const elim = new Set();
+        for (let b = 1; b <= 6; b++) {
+          const v = document.getElementById(`userMark_${b}`)?.value || "";
+          marks[b] = v;
+          if (v === "honmei") honmei.push(b);
+          else if (v === "taikou") taikou.push(b);
+          else if (v === "tana") tana.push(b);
+          else if (v === "renka") renka.push(b);
+          else if (v === "elim") elim.add(b);
+        }
+        const mode = document.getElementById("userMarkModeSelect")?.value || "mark_center";
+        const hasAny = honmei.length + taikou.length + tana.length + renka.length + elim.size > 0;
+        return { marks, honmei, taikou, tana, renka, elim, mode, hasAny };
+      }
+
+      function getEliminatedBoats() {
+        return getUserMarks().elim;
+      }
+
+      function resetUserMarks() {
+        for (let b = 1; b <= 6; b++) {
+          const el = document.getElementById(`userMark_${b}`);
+          if (el) el.value = "";
+        }
+        const mEl = document.getElementById("userMarkModeSelect");
+        if (mEl) mEl.value = "mark_center";
+        runSimulation();
+      }
+      function resetEliminatedBoats() { resetUserMarks(); }
+
       const StEngine = {
         estimateDistribution(obj, courseNo, kadoCourse, ctx) {
           const b = obj.b;
@@ -4097,13 +4179,14 @@ const UIManager = {
           if ((ctx.windSpeed || 0) >= 5) std += 0.007;
           if (courseNo === 1 && ctx.deepIn === "deep") std += 0.009;
           if (courseNo === kadoCourse) std += 0.004;
+          if (ctx.stabilizer) std += 0.005;
           if (Number.isFinite(b.exSt)) {
             const gap = Math.abs(b.exSt - baseMean);
             if (gap >= 0.07) std += 0.006;
           }
           std = Math.round(Math.min(0.072, Math.max(0.015, std)) * 1000) / 1000;
           return {
-            mean: Math.round(Math.min(0.29, Math.max(0.06, baseMean)) * 1000) / 1000,
+            mean: Math.round(Math.min(0.29, Math.max(0.06, baseMean + (ctx.stabilizer ? 0.006 : 0))) * 1000) / 1000,
             std
           };
         }
@@ -4130,7 +4213,7 @@ const UIManager = {
           if ((b.tilt || -0.5) >= 0.5) score += 7;
           else if ((b.tilt || -0.5) >= 0.0) score += 3;
           // 3. コース＆カド位置の攻め構造
-          if (c === kadoCourse) score += 8;
+          if (c === kadoCourse) score += (c === 2 ? 11 : 8);
           else if (c === 3) score += 5;
           else if (c === 2) score += 2;
           else if (c === 1) score += 3;
@@ -4143,6 +4226,11 @@ const UIManager = {
           // 5. 向かい風はダッシュ攻め有利
           if (ctx.windDir === "head" && ctx.windSpeed >= 4 && c >= 3) score += 5;
           if (ctx.windDir === "tail" && ctx.windSpeed >= 4 && c >= 4) score -= 4;
+          if (ctx.stabilizer) {
+            // 安定板使用時は伸び足・チルト差が縮小し、外からの一撃まくりが決まりにくくなる
+            if (c >= 3) score -= 7;
+            if ((b.tilt || -0.5) >= 0.5) score -= 4;
+          }
 
           return Math.round(Math.max(10, Math.min(99, score)));
         },
@@ -4167,6 +4255,8 @@ const UIManager = {
           else if (ctx.deepIn === "semi") score -= 6;
           if (ctx.windDir === "head" && ctx.windSpeed >= 5) score -= 6;
           if (ctx.windDir === "tail" && ctx.windSpeed >= 4) score += 5;
+          if (ctx.kadoCourse === 2) score -= 8; // 2角(1対5)は2Cがスロー壁にならずイン防衛難化
+          if (ctx.stabilizer) score += 6;      // 安定板は伸び差縮小でイン先マイ有利
           return Math.round(Math.max(12, Math.min(98, score)));
         },
 
@@ -4382,6 +4472,8 @@ const UIManager = {
             if (c === 1) {
               lg += ((defenseIndex - 58) / 36) + learnedBias.inAdj;
               if (venue?.inMod) lg += (venue.inMod - 0) * 0.015;
+              if (ctx.stabilizer) lg += 0.22;
+              if (kadoCourse === 2) lg -= 0.18;
             } else {
               lg += ((obj.attackIndex - 50) / 34) - ((defenseIndex - 58) / 72);
               if (c === 2) lg += learnedBias.sashiAdj * 0.7;
@@ -4401,6 +4493,14 @@ const UIManager = {
               if (m1Scenario.mode === "makuri_short" && (c === 1 || c === 2)) lg += 0.45;
               if (m1Scenario.mode === "c3_makurisashi" && c === 3) lg += 0.75;
             }
+
+            // (d) ユーザー予想印（◎○▲△）のロジット反映
+            const uMark = (ctx.userMarks?.marks || {})[obj.boatId] || "";
+            if (uMark === "honmei") lg += (ctx.userMarks?.mode === "honmei_1st" ? 1.55 : 1.05);
+            else if (uMark === "taikou") lg += 0.50;
+            else if (uMark === "tana") lg += 0.38;
+            else if (uMark === "renka") lg -= 0.12;
+            else if (uMark === "elim") lg -= 2.20;
 
             logits[c] = lg;
           }
@@ -4447,7 +4547,8 @@ const UIManager = {
             const obj = courseEval[candC];
             // 実測連対率Prior＋道中力指数（2着・3着は道中力の寄与を明確に分離）
             let w = Math.max(4, empiricalPrior.priorRen2[candC] || 20);
-            const dochuBoost = 1 + ((obj.dochuIndex - 50) / 110) * (rankPos === 2 ? 0.85 : 1.05) + learnedBias.dochuAdj;
+            const lapScale = ctx.shortenedLaps ? 0.55 : 1.0;
+            const dochuBoost = 1 + ((obj.dochuIndex - 50) / 110) * (rankPos === 2 ? 0.85 : 1.05) * lapScale + learnedBias.dochuAdj;
             w *= Math.max(0.55, dochuBoost);
 
             // 展開別スジ連動
@@ -4473,6 +4574,12 @@ const UIManager = {
             } else {
               if (candC === 1 || candC === 5 || candC === 6) w *= 1.22;
             }
+            const uMarkF = (ctx.userMarks?.marks || {})[obj.boatId] || "";
+            if (uMarkF === "honmei") w *= 1.45;
+            else if (uMarkF === "taikou") w *= 1.38;
+            else if (uMarkF === "tana") w *= 1.22;
+            else if (uMarkF === "renka") w *= 1.28;
+            else if (uMarkF === "elim") w *= 0.15;
             return Math.max(1.0, w);
           };
 
@@ -4531,13 +4638,49 @@ const UIManager = {
             if (!o1 || !o2) return;
             const dochuDiff = (o2.dochuIndex - o1.dochuIndex);
             if (dochuDiff >= 10) {
-              const swapRate = Math.min(0.14, (dochuDiff - 8) * 0.0045);
+              const swapRate = Math.min(0.14, (dochuDiff - 8) * 0.0045) * (ctx.shortenedLaps ? 0.35 : 1.0);
               const shift = trifectaProbs[key] * swapRate;
               const revKey = `${b2}-${b1}-${b3}`;
               adjustedTri[key] = Math.max(0, (adjustedTri[key] || 0) - shift);
               adjustedTri[revKey] = (adjustedTri[revKey] || 0) + shift;
             }
           });
+
+          // ユーザー印モード反映（◎アタマ固定 / ◎1・2着軸流し / 印中心）
+          const um = ctx.userMarks;
+          if (um && um.hasAny) {
+            const honmeiSet = new Set(um.honmei);
+            const partnerSet = new Set([...um.taikou, ...um.tana, ...um.renka]);
+            const elimSetU = um.elim.size <= 3 ? um.elim : new Set();
+            Object.keys(adjustedTri).forEach(key => {
+              const [b1, b2, b3] = key.split("-").map(Number);
+              if (elimSetU.size > 0 && (elimSetU.has(b1) || elimSetU.has(b2) || elimSetU.has(b3))) {
+                adjustedTri[key] = 0;
+                return;
+              }
+              if (honmeiSet.size > 0) {
+                if (um.mode === "honmei_1st" && !honmeiSet.has(b1)) {
+                  adjustedTri[key] = 0;
+                  return;
+                }
+                if (um.mode === "honmei_12" && !honmeiSet.has(b1) && !honmeiSet.has(b2)) {
+                  adjustedTri[key] = 0;
+                  return;
+                }
+                if (um.mode === "mark_center") {
+                  if (honmeiSet.has(b1)) adjustedTri[key] *= 1.65;
+                  else if (honmeiSet.has(b2)) adjustedTri[key] *= 1.30;
+                  else if (honmeiSet.has(b3)) adjustedTri[key] *= 1.08;
+                  else adjustedTri[key] *= 0.55;
+                }
+              }
+              if (partnerSet.size > 0) {
+                const pHits = (partnerSet.has(b1) ? 1 : 0) + (partnerSet.has(b2) ? 1 : 0) + (partnerSet.has(b3) ? 1 : 0);
+                if (pHits >= 2) adjustedTri[key] *= 1.40;
+                else if (pHits === 1) adjustedTri[key] *= 1.18;
+              }
+            });
+          }
 
           // 正規化（合計1.0）＆各艇の1着率・3連対率を厳密に周辺化
           const sumTri = Object.values(adjustedTri).reduce((s, v) => s + v, 0) || 1;
@@ -4583,9 +4726,18 @@ const UIManager = {
       };
 
       const OddsEngineV3 = {
-        evaluateAll120(trifectaProbs, liveOddsMap, inBoatId) {
+        evaluateAll120(trifectaProbs, liveOddsMap, inBoatId, elimSet = null) {
           const hasLiveOdds = liveOddsMap && Object.keys(liveOddsMap).length >= 10;
-          return Object.entries(trifectaProbs).map(([combo, probDec]) => {
+          const activeElim = (elimSet && elimSet.size > 0 && elimSet.size <= 3) ? elimSet : new Set();
+          const filteredEntries = Object.entries(trifectaProbs).filter(([combo, p]) => {
+            if (p <= 0) return false;
+            if (activeElim.size === 0) return true;
+            const [a, b, c] = combo.split("-").map(Number);
+            return !activeElim.has(a) && !activeElim.has(b) && !activeElim.has(c);
+          });
+          const renormSum = filteredEntries.reduce((s, [, p]) => s + p, 0) || 1;
+          return filteredEntries.map(([combo, rawProbDec]) => {
+            const probDec = activeElim.size > 0 ? (rawProbDec / renormSum) : rawProbDec;
             const [l1, l2, l3] = combo.split("-").map(Number);
             const probPct = Math.round(probDec * 1000) / 10;
             const rawOdds = hasLiveOdds && liveOddsMap[combo] ? Number(liveOddsMap[combo]) : null;
@@ -4709,7 +4861,17 @@ const UIManager = {
 
         const topObj = sortedWin[0];
         const topSc = simV3.scenarioRanking?.[0] || { label: "イン逃げ", prob: top1 };
-        const topCombos = Object.entries(simV3.trifectaProbs || {})
+        const elimConf = getEliminatedBoats();
+        const useElimConf = elimConf.size > 0 && elimConf.size <= 3;
+        const validEntries = Object.entries(simV3.trifectaProbs || {}).filter(([combo, p]) => {
+          if (p <= 0) return false;
+          if (!useElimConf) return true;
+          const [a, b, c] = combo.split("-").map(Number);
+          return !elimConf.has(a) && !elimConf.has(b) && !elimConf.has(c);
+        });
+        const validSum = validEntries.reduce((s, [, p]) => s + p, 0) || 1;
+        const topCombos = validEntries
+          .map(([combo, p]) => [combo, useElimConf ? (p / validSum) : p])
           .sort((a, b) => b[1] - a[1])
           .slice(0, 6)
           .map(([combo, p]) => {
@@ -4719,8 +4881,9 @@ const UIManager = {
             return { combo, pPct, ev };
           });
         const bestEvItem = (typeof liveOddsMap !== "undefined" && liveOddsMap && Object.keys(liveOddsMap).length >= 10)
-          ? Object.entries(simV3.trifectaProbs || {})
-              .map(([combo, p]) => {
+          ? validEntries
+              .map(([combo, rawP]) => {
+                const p = useElimConf ? (rawP / validSum) : rawP;
                 const o = Number(liveOddsMap[combo] || 0);
                 return { combo, pPct: Math.round(p * 1000) / 10, ev: o ? Math.round(p * o * 100) : 0 };
               })
@@ -4805,8 +4968,13 @@ const UIManager = {
           badge.textContent = `${entLabel}（${simV3.learnedBias.note}）`;
         }
         const topForms = (simV3.empiricalPrior?.topFormations || []).map(f => `${f.name}:${f.prob}%`).join(" / ");
+        const condTags = [
+          document.getElementById("stabilizerPlate")?.checked ? "🛟安定板" : "",
+          document.getElementById("shortenedLaps")?.checked ? "⏩2周戦" : "",
+          Number(document.getElementById("kadoCourse")?.value) === 2 ? "🔥2角(1対5)" : ""
+        ].filter(Boolean).join(" / ");
         body.innerHTML = `
-          <div class="text-[10px] text-slate-400 mb-1">想定スリット分布: <span class="text-teal-300 font-bold">${topForms || "標準"}</span> ｜ 1C防衛指数:<span class="font-mono font-bold text-sky-300">${simV3.defenseIndex}</span></div>
+          <div class="text-[10px] text-slate-400 mb-1">想定スリット分布: <span class="text-teal-300 font-bold">${topForms || "標準"}</span> ｜ 1C防衛指数:<span class="font-mono font-bold text-sky-300">${simV3.defenseIndex}</span>${condTags ? ` ｜ <span class="text-amber-300 font-bold">${condTags}</span>` : ""}</div>
           ${simV3.scenarioRanking.slice(0, 5).map((sc, i) => `
             <div class="space-y-0.5">
               <div class="flex items-center justify-between text-[11px]">
@@ -5197,9 +5365,13 @@ const UIManager = {
           const predStStr = `.${Math.round(predStVal * 100).toString().padStart(2, "0")}`;
           const stdStr = obj.stDist ? `±.${Math.round(obj.stDist.std * 100).toString().padStart(2, "0")}` : "";
           const isManual = b.manualTactic && b.manualTactic !== "auto";
-          const rankIcon = idx === 0 ? "🥇" : idx === 1 ? "🥈" : idx === 2 ? "🥉" : "";
+          const uMarkMap = getUserMarks().marks;
+          const uMarkVal = uMarkMap[obj.boatId] || "";
+          const isElim = uMarkVal === "elim";
+          const markGlyph = { honmei: "◎", taikou: "○", tana: "▲", renka: "△", elim: "❌" }[uMarkVal] || "";
+          const rankIcon = markGlyph || (idx === 0 ? "🥇" : idx === 1 ? "🥈" : idx === 2 ? "🥉" : "");
           return `
-            <tr class="${idx === 0 ? "bg-sky-950/30" : ""}">
+            <tr class="${isElim ? "opacity-45 line-through bg-rose-950/20" : (idx === 0 ? "bg-sky-950/30" : "")}">
               <td class="py-1.5 font-mono font-bold ${obj.isKado ? "text-rose-400" : "text-slate-300"}">${obj.courseNo}C${obj.isKado ? "角" : ""}</td>
               <td class="py-1.5">
                 <div class="flex items-center gap-1.5">
@@ -5406,7 +5578,29 @@ const UIManager = {
         let selectedBets = [];
         let betJudgeV3 = null;
         if (window.lastSimV3 && window.lastSimV3.trifectaProbs) {
-          const eval120 = OddsEngineV3.evaluateAll120(window.lastSimV3.trifectaProbs, liveOddsMap, inObj.boatId);
+          const uMarksNow = getUserMarks();
+          const elimSet = uMarksNow.elim;
+          const elimStatusEl = document.getElementById("elimStatusText");
+          if (elimStatusEl) {
+            if (elimSet.size >= 4) {
+              elimStatusEl.className = "text-[10px] text-amber-300 font-bold";
+              elimStatusEl.textContent = "⚠️ 4艇以上を×消しにすると3連単が組めないため、消し設定を一時無効化しています（最大3艇まで）";
+            } else if (uMarksNow.hasAny) {
+              const parts = [];
+              if (uMarksNow.honmei.length) parts.push(`◎${uMarksNow.honmei.join("・")}`);
+              if (uMarksNow.taikou.length) parts.push(`○${uMarksNow.taikou.join("・")}`);
+              if (uMarksNow.tana.length) parts.push(`▲${uMarksNow.tana.join("・")}`);
+              if (uMarksNow.renka.length) parts.push(`△${uMarksNow.renka.join("・")}`);
+              if (elimSet.size) parts.push(`×消し:${[...elimSet].sort().join("・")}`);
+              const modeLbl = uMarksNow.mode === "honmei_1st" ? "◎アタマ固定" : uMarksNow.mode === "honmei_12" ? "◎1・2着軸流し" : "印中心";
+              elimStatusEl.className = "text-[10px] text-amber-300 font-bold";
+              elimStatusEl.textContent = `🎯 【${modeLbl}】適用中：${parts.join(" ／ ")}（展開・確率・自信の6点へ反映済）`;
+            } else {
+              elimStatusEl.className = "text-[10px] text-slate-400";
+              elimStatusEl.textContent = "印なし（AI全自動モード）。◎○▲△×をつけると、自分の印を中心に展開と買い目を再構成します。";
+            }
+          }
+          const eval120 = OddsEngineV3.evaluateAll120(window.lastSimV3.trifectaProbs, liveOddsMap, inObj.boatId, elimSet);
           betJudgeV3 = BetEngineV3.selectBetsAndJudgeKen(eval120, patternMode, ticketCount, window.lastSimV3);
           selectedBets = betJudgeV3.selected;
         } else {
@@ -5546,7 +5740,7 @@ const UIManager = {
           `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`,
           `■ 1. 水面・気象環境 ＆ グレード適用基準`,
           `・水面特性: ${venue.name}（${venue.desc}）`,
-          `・気象条件: ${windLabel} ／ 波高${wave}cm ／ ${tideLabel}`,
+          `・気象条件: ${windLabel} ／ 波高${wave}cm ／ ${tideLabel}${document.getElementById("stabilizerPlate")?.checked ? " ／ 🛟安定板使用" : ""}${document.getElementById("shortenedLaps")?.checked ? " ／ ⏩周回短縮(2周戦)" : ""}`,
           `・予想自信度: ランク${window.lastSimV3?.confidence?.rank || "B"}（${window.lastSimV3?.confidence?.score || 50}点 ${window.lastSimV3?.confidence?.stars || "★★★☆☆"}）｜自信対象: ${window.lastSimV3?.confidence?.targetBoatId || 1}号艇の${window.lastSimV3?.confidence?.targetScenarioLabel || "イン逃げ"}（本命: ${(window.lastSimV3?.confidence?.topCombos || []).map(c => c.combo).join(" / ")}）`,
           g1ReportLine,
           ``,
