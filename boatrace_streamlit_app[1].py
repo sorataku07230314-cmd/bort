@@ -1448,10 +1448,10 @@ ULTIMATE_HTML_TEMPLATE = r"""<!doctype html>
                 </select>
                 <select id="ticketCountSelect" onchange="runSimulation()" class="font-bold text-amber-300">
                   <option value="4">厳選 4点</option>
-                  <option value="6">推奨 6点</option>
+                  <option value="6" selected>推奨 6点</option>
                   <option value="8">標準 8点</option>
                   <option value="10">中穴 10点</option>
-                  <option value="12" selected>充実 12点</option>
+                  <option value="12">充実 12点</option>
                   <option value="14">広め 14点</option>
                   <option value="16">網羅 16点</option>
                   <option value="18">多点 18点</option>
@@ -4711,7 +4711,7 @@ const UIManager = {
         const topSc = simV3.scenarioRanking?.[0] || { label: "イン逃げ", prob: top1 };
         const topCombos = Object.entries(simV3.trifectaProbs || {})
           .sort((a, b) => b[1] - a[1])
-          .slice(0, 3)
+          .slice(0, 6)
           .map(([combo, p]) => {
             const pPct = Math.round(p * 1000) / 10;
             const liveO = (typeof liveOddsMap !== "undefined" && liveOddsMap && liveOddsMap[combo]) ? Number(liveOddsMap[combo]) : null;
@@ -4756,9 +4756,11 @@ const UIManager = {
         }
         const targetEl = document.getElementById("verdictConfidenceTarget");
         if (targetEl) {
-          const comboChips = (conf.topCombos || []).map((c, idx) =>
-            `<span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded font-mono font-bold ${idx === 0 ? "bg-amber-400 text-slate-950" : "bg-slate-800 text-sky-200 border border-slate-700"}">${idx === 0 ? "◎" : "○"}${c.combo} <span class="text-[9px] opacity-80">(${c.pPct}%${c.ev ? `/EV${c.ev}%` : ""})</span></span>`
-          ).join(" ");
+          const comboChips = (conf.topCombos || []).map((c, idx) => {
+            const mark = idx < 2 ? "◎" : idx < 4 ? "○" : "▲";
+            const cls = idx === 0 ? "bg-amber-400 text-slate-950" : idx < 3 ? "bg-sky-900/80 text-sky-200 border border-sky-500/50" : "bg-slate-800 text-slate-200 border border-slate-700";
+            return `<span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded font-mono font-bold ${cls}">${mark}${c.combo} <span class="text-[9px] opacity-80">(${c.pPct}%${c.ev ? `/EV${c.ev}%` : ""})</span></span>`;
+          }).join(" ");
           const evLine = conf.bestEvItem
             ? `<div class="mt-1 text-[10px] text-amber-300">🔥 <strong>高EV妙味目</strong>：<span class="font-mono font-black bg-amber-500/20 border border-amber-400/50 px-1.5 py-0.5 rounded">${conf.bestEvItem.combo}</span>（確率 ${conf.bestEvItem.pPct}% ／ EV ${conf.bestEvItem.ev}%）</div>`
             : "";
@@ -4768,7 +4770,7 @@ const UIManager = {
               <span class="font-bold text-white">${conf.targetCourseNo}C <span class="text-amber-300">${conf.targetBoatId}号艇（${conf.targetBoatName}）</span>の ${conf.targetScenarioLabel} <span class="font-mono text-sky-300">(${conf.targetScenarioProb}%)</span></span>
             </div>
             <div class="mt-1 flex flex-wrap items-center gap-1">
-              <span class="text-[10px] text-slate-400">本命買い目:</span>
+              <span class="text-[10px] text-slate-400">自信の6点:</span>
               ${comboChips}
             </div>
             ${evLine}
@@ -5398,7 +5400,7 @@ const UIManager = {
 
         const nameOf = (id) => (boatsData[id]?.name || `${id}`).split(" ")[0];
         const patternMode = document.getElementById("patternFilterSelect")?.value || "unified";
-        const ticketCount = Number(document.getElementById("ticketCountSelect")?.value || 12);
+        const ticketCount = Number(document.getElementById("ticketCountSelect")?.value || 6);
         const budget = Math.max(400, Number(document.getElementById("budgetInput")?.value || 5000));
 
         let selectedBets = [];
