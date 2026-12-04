@@ -1259,6 +1259,7 @@ ULTIMATE_HTML_TEMPLATE = r"""<!doctype html>
             </div>
             <div id="verdictHeadline" class="text-base font-black text-white leading-snug">計算中...</div>
             <div id="verdictReason" class="text-xs text-slate-300 leading-relaxed"></div>
+            <div id="verdictConfidenceTarget" class="text-[11px] bg-slate-950/90 border border-sky-500/40 rounded-lg px-2.5 py-1.5 text-slate-200 leading-relaxed"></div>
             <div id="verdictConfidenceDetail" class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-1 text-[10px] font-mono"></div>
             <div class="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden flex">
               <div id="verdictBarIn" class="bg-sky-400 h-full transition-all" style="width: 55%"></div>
@@ -4706,8 +4707,37 @@ const UIManager = {
           rank = "D"; stars = "★☆☆☆☆"; label = "超混戦・見推奨"; colorCls = "bg-rose-950 text-rose-300 border-rose-500/60";
         }
 
+        const topObj = sortedWin[0];
+        const topSc = simV3.scenarioRanking?.[0] || { label: "イン逃げ", prob: top1 };
+        const topCombos = Object.entries(simV3.trifectaProbs || {})
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 3)
+          .map(([combo, p]) => {
+            const pPct = Math.round(p * 1000) / 10;
+            const liveO = (typeof liveOddsMap !== "undefined" && liveOddsMap && liveOddsMap[combo]) ? Number(liveOddsMap[combo]) : null;
+            const ev = liveO ? Math.round(p * liveO * 100) : null;
+            return { combo, pPct, ev };
+          });
+        const bestEvItem = (typeof liveOddsMap !== "undefined" && liveOddsMap && Object.keys(liveOddsMap).length >= 10)
+          ? Object.entries(simV3.trifectaProbs || {})
+              .map(([combo, p]) => {
+                const o = Number(liveOddsMap[combo] || 0);
+                return { combo, pPct: Math.round(p * 1000) / 10, ev: o ? Math.round(p * o * 100) : 0 };
+              })
+              .filter(x => x.pPct >= 1.5 && x.ev >= 105)
+              .sort((a, b) => b.ev - a.ev)[0] || null
+          : null;
+
         return {
           score, rank, stars, label, colorCls,
+          targetBoatId: topObj?.boatId || 1,
+          targetBoatName: topObj?.b?.name || "",
+          targetCourseNo: topObj?.courseNo || 1,
+          targetWinPct: top1,
+          targetScenarioLabel: topSc.label,
+          targetScenarioProb: topSc.prob,
+          topCombos,
+          bestEvItem,
           sub: [
             { name: "展開明確", val: clarityPt, max: 35 },
             { name: "ST安定", val: stStabPt, max: 25 },
@@ -4723,6 +4753,26 @@ const UIManager = {
         if (badgeEl) {
           badgeEl.className = `text-[11px] font-mono font-black px-2 py-0.5 rounded border ${conf.colorCls}`;
           badgeEl.textContent = `自信度 ${conf.rank}（${conf.score}点）${conf.stars} ${conf.label}`;
+        }
+        const targetEl = document.getElementById("verdictConfidenceTarget");
+        if (targetEl) {
+          const comboChips = (conf.topCombos || []).map((c, idx) =>
+            `<span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded font-mono font-bold ${idx === 0 ? "bg-amber-400 text-slate-950" : "bg-slate-800 text-sky-200 border border-slate-700"}">${idx === 0 ? "◎" : "○"}${c.combo} <span class="text-[9px] opacity-80">(${c.pPct}%${c.ev ? `/EV${c.ev}%` : ""})</span></span>`
+          ).join(" ");
+          const evLine = conf.bestEvItem
+            ? `<div class="mt-1 text-[10px] text-amber-300">🔥 <strong>高EV妙味目</strong>：<span class="font-mono font-black bg-amber-500/20 border border-amber-400/50 px-1.5 py-0.5 rounded">${conf.bestEvItem.combo}</span>（確率 ${conf.bestEvItem.pPct}% ／ EV ${conf.bestEvItem.ev}%）</div>`
+            : "";
+          targetEl.innerHTML = `
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="text-[10px] font-black px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-400/40">🎯 自信対象</span>
+              <span class="font-bold text-white">${conf.targetCourseNo}C <span class="text-amber-300">${conf.targetBoatId}号艇（${conf.targetBoatName}）</span>の ${conf.targetScenarioLabel} <span class="font-mono text-sky-300">(${conf.targetScenarioProb}%)</span></span>
+            </div>
+            <div class="mt-1 flex flex-wrap items-center gap-1">
+              <span class="text-[10px] text-slate-400">本命買い目:</span>
+              ${comboChips}
+            </div>
+            ${evLine}
+          `;
         }
         const detailEl = document.getElementById("verdictConfidenceDetail");
         if (detailEl && Array.isArray(conf.sub)) {
@@ -5414,6 +5464,17 @@ const UIManager = {
                 <span class="font-mono font-black text-sm text-white">${b.combo}</span>
                 <span class="text-[10px] text-slate-300">(${b.runners})</span>
                 <span class="text-[10px] text-slate-400">${b.prob}%</span>
+                <span class="text-[9px] font-black px-1.5 py-0.5 rounded ${
+                  (idx === 0 && b.prob >= 8) || (b.prob >= 12) ? "bg-amber-400 text-slate-950" :
+                  (b.prob >= 7 || (ev >= 120 && b.prob >= 3)) ? "bg-sky-500/25 text-sky-200 border border-sky-400/50" :
+                  (b.prob >= 4) ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40" :
+                  "bg-slate-800 text-slate-400"
+                }">${
+                  (idx === 0 && b.prob >= 8) || (b.prob >= 12) ? "★最有力" :
+                  (ev >= 120 && b.prob >= 3) ? "⚡高EV勝負" :
+                  (b.prob >= 7) ? "◎高自信" :
+                  (b.prob >= 4) ? "○対抗" : "△抑え"
+                }</span>
                 
               </div>
               <div class="flex items-center gap-1.5">
@@ -5484,7 +5545,7 @@ const UIManager = {
           `■ 1. 水面・気象環境 ＆ グレード適用基準`,
           `・水面特性: ${venue.name}（${venue.desc}）`,
           `・気象条件: ${windLabel} ／ 波高${wave}cm ／ ${tideLabel}`,
-          `・予想自信度: ランク${window.lastSimV3?.confidence?.rank || "B"}（${window.lastSimV3?.confidence?.score || 50}点 ${window.lastSimV3?.confidence?.stars || "★★★☆☆"} ／ ${window.lastSimV3?.confidence?.label || "標準"}）`,
+          `・予想自信度: ランク${window.lastSimV3?.confidence?.rank || "B"}（${window.lastSimV3?.confidence?.score || 50}点 ${window.lastSimV3?.confidence?.stars || "★★★☆☆"}）｜自信対象: ${window.lastSimV3?.confidence?.targetBoatId || 1}号艇の${window.lastSimV3?.confidence?.targetScenarioLabel || "イン逃げ"}（本命: ${(window.lastSimV3?.confidence?.topCombos || []).map(c => c.combo).join(" / ")}）`,
           g1ReportLine,
           ``,
           `■ 2. 進入隊形・コース別攻め成功率 ＆ 直前展示ピックアップ`,
