@@ -392,6 +392,8 @@ def fetch_race_data_from_official(hd: str, jcd: str, rno: int) -> dict:
             boat_key = str(boat_no)
 
             full_text = normalize_text(tbody.get_text(" ", strip=True))
+            tbody_cls = " ".join(tbody.get("class") or [])
+            is_absent = ("is-miss" in tbody_cls) or bool(tbody.select_one(".is-miss")) or ("欠場" in full_text)
 
             toban_m = re.search(r"(\d{4})\s*/\s*(A1|A2|B1|B2)", full_text)
             toban = toban_m.group(1) if toban_m else "0000"
@@ -465,6 +467,7 @@ def fetch_race_data_from_official(hd: str, jcd: str, rno: int) -> dict:
 
             data["boats"][boat_key] = {
                 "id": boat_no,
+                "isAbsent": is_absent,
                 "toban": toban,
                 "name": name,
                 "grade": grade,
@@ -525,6 +528,10 @@ def fetch_race_data_from_official(hd: str, jcd: str, rno: int) -> dict:
                 b_key = normalize_text(cells[0].get_text(" ", strip=True))
                 if b_key not in data["boats"]:
                     continue
+                bef_tbody_txt = normalize_text(tbody.get_text(" ", strip=True))
+                bef_tbody_cls = " ".join(tbody.get("class") or [])
+                if ("is-miss" in bef_tbody_cls) or bool(tbody.select_one(".is-miss")) or ("欠場" in bef_tbody_txt):
+                    data["boats"][b_key]["isAbsent"] = True
 
                 b_name_cell = normalize_text(cells[2].get_text(" ", strip=True))
                 if b_name_cell and "号艇" in data["boats"][b_key]["name"]:
@@ -588,6 +595,7 @@ def fetch_race_data_from_official(hd: str, jcd: str, rno: int) -> dict:
                 data["env"]["wave"] = int(wave_m.group(1))
             data["env"]["stabilizer"] = ("安定板" in bef_text)
             data["env"]["shortenedLaps"] = ("周回短縮" in bef_text or "2周レース" in bef_text or "２周" in bef_text)
+            data["absentBoats"] = [int(k) for k, v in data["boats"].items() if v.get("isAbsent")]
 
             data["meta"]["beforeInfo"] = {
                 "pageLoaded": True,
@@ -1509,12 +1517,12 @@ ULTIMATE_HTML_TEMPLATE = r"""<!doctype html>
                 </div>
               </div>
               <div class="grid grid-cols-3 sm:grid-cols-6 gap-1.5 text-[11px]">
-                <div class="flex items-center justify-between gap-1 px-1.5 py-1 rounded border border-slate-700 bg-slate-900"><span class="boat-1 w-4 h-4 rounded text-[10px] font-black flex items-center justify-center shrink-0">1</span><select id="userMark_1" onchange="runSimulation()" class="w-full text-[11px] font-bold bg-slate-950 text-white border border-slate-700 rounded px-1 py-0.5"><option value="">—</option><option value="honmei">◎本命</option><option value="taikou">○対抗</option><option value="tana">▲単穴</option><option value="renka">△連下</option><option value="elim">×消し</option></select></div>
-                <div class="flex items-center justify-between gap-1 px-1.5 py-1 rounded border border-slate-700 bg-slate-900"><span class="boat-2 w-4 h-4 rounded text-[10px] font-black flex items-center justify-center shrink-0">2</span><select id="userMark_2" onchange="runSimulation()" class="w-full text-[11px] font-bold bg-slate-950 text-white border border-slate-700 rounded px-1 py-0.5"><option value="">—</option><option value="honmei">◎本命</option><option value="taikou">○対抗</option><option value="tana">▲単穴</option><option value="renka">△連下</option><option value="elim">×消し</option></select></div>
-                <div class="flex items-center justify-between gap-1 px-1.5 py-1 rounded border border-slate-700 bg-slate-900"><span class="boat-3 w-4 h-4 rounded text-[10px] font-black flex items-center justify-center shrink-0">3</span><select id="userMark_3" onchange="runSimulation()" class="w-full text-[11px] font-bold bg-slate-950 text-white border border-slate-700 rounded px-1 py-0.5"><option value="">—</option><option value="honmei">◎本命</option><option value="taikou">○対抗</option><option value="tana">▲単穴</option><option value="renka">△連下</option><option value="elim">×消し</option></select></div>
-                <div class="flex items-center justify-between gap-1 px-1.5 py-1 rounded border border-slate-700 bg-slate-900"><span class="boat-4 w-4 h-4 rounded text-[10px] font-black flex items-center justify-center shrink-0">4</span><select id="userMark_4" onchange="runSimulation()" class="w-full text-[11px] font-bold bg-slate-950 text-white border border-slate-700 rounded px-1 py-0.5"><option value="">—</option><option value="honmei">◎本命</option><option value="taikou">○対抗</option><option value="tana">▲単穴</option><option value="renka">△連下</option><option value="elim">×消し</option></select></div>
-                <div class="flex items-center justify-between gap-1 px-1.5 py-1 rounded border border-slate-700 bg-slate-900"><span class="boat-5 w-4 h-4 rounded text-[10px] font-black flex items-center justify-center shrink-0">5</span><select id="userMark_5" onchange="runSimulation()" class="w-full text-[11px] font-bold bg-slate-950 text-white border border-slate-700 rounded px-1 py-0.5"><option value="">—</option><option value="honmei">◎本命</option><option value="taikou">○対抗</option><option value="tana">▲単穴</option><option value="renka">△連下</option><option value="elim">×消し</option></select></div>
-                <div class="flex items-center justify-between gap-1 px-1.5 py-1 rounded border border-slate-700 bg-slate-900"><span class="boat-6 w-4 h-4 rounded text-[10px] font-black flex items-center justify-center shrink-0">6</span><select id="userMark_6" onchange="runSimulation()" class="w-full text-[11px] font-bold bg-slate-950 text-white border border-slate-700 rounded px-1 py-0.5"><option value="">—</option><option value="honmei">◎本命</option><option value="taikou">○対抗</option><option value="tana">▲単穴</option><option value="renka">△連下</option><option value="elim">×消し</option></select></div>
+                <div class="flex items-center justify-between gap-1 px-1.5 py-1 rounded border border-slate-700 bg-slate-900"><span class="boat-1 w-4 h-4 rounded text-[10px] font-black flex items-center justify-center shrink-0">1</span><select id="userMark_1" onchange="runSimulation()" class="w-full text-[11px] font-bold bg-slate-950 text-white border border-slate-700 rounded px-1 py-0.5"><option value="">—</option><option value="honmei">◎本命</option><option value="taikou">○対抗</option><option value="tana">▲単穴</option><option value="renka">△連下</option><option value="elim">×消し</option><option value="absent">🚫欠場</option></select></div>
+                <div class="flex items-center justify-between gap-1 px-1.5 py-1 rounded border border-slate-700 bg-slate-900"><span class="boat-2 w-4 h-4 rounded text-[10px] font-black flex items-center justify-center shrink-0">2</span><select id="userMark_2" onchange="runSimulation()" class="w-full text-[11px] font-bold bg-slate-950 text-white border border-slate-700 rounded px-1 py-0.5"><option value="">—</option><option value="honmei">◎本命</option><option value="taikou">○対抗</option><option value="tana">▲単穴</option><option value="renka">△連下</option><option value="elim">×消し</option><option value="absent">🚫欠場</option></select></div>
+                <div class="flex items-center justify-between gap-1 px-1.5 py-1 rounded border border-slate-700 bg-slate-900"><span class="boat-3 w-4 h-4 rounded text-[10px] font-black flex items-center justify-center shrink-0">3</span><select id="userMark_3" onchange="runSimulation()" class="w-full text-[11px] font-bold bg-slate-950 text-white border border-slate-700 rounded px-1 py-0.5"><option value="">—</option><option value="honmei">◎本命</option><option value="taikou">○対抗</option><option value="tana">▲単穴</option><option value="renka">△連下</option><option value="elim">×消し</option><option value="absent">🚫欠場</option></select></div>
+                <div class="flex items-center justify-between gap-1 px-1.5 py-1 rounded border border-slate-700 bg-slate-900"><span class="boat-4 w-4 h-4 rounded text-[10px] font-black flex items-center justify-center shrink-0">4</span><select id="userMark_4" onchange="runSimulation()" class="w-full text-[11px] font-bold bg-slate-950 text-white border border-slate-700 rounded px-1 py-0.5"><option value="">—</option><option value="honmei">◎本命</option><option value="taikou">○対抗</option><option value="tana">▲単穴</option><option value="renka">△連下</option><option value="elim">×消し</option><option value="absent">🚫欠場</option></select></div>
+                <div class="flex items-center justify-between gap-1 px-1.5 py-1 rounded border border-slate-700 bg-slate-900"><span class="boat-5 w-4 h-4 rounded text-[10px] font-black flex items-center justify-center shrink-0">5</span><select id="userMark_5" onchange="runSimulation()" class="w-full text-[11px] font-bold bg-slate-950 text-white border border-slate-700 rounded px-1 py-0.5"><option value="">—</option><option value="honmei">◎本命</option><option value="taikou">○対抗</option><option value="tana">▲単穴</option><option value="renka">△連下</option><option value="elim">×消し</option><option value="absent">🚫欠場</option></select></div>
+                <div class="flex items-center justify-between gap-1 px-1.5 py-1 rounded border border-slate-700 bg-slate-900"><span class="boat-6 w-4 h-4 rounded text-[10px] font-black flex items-center justify-center shrink-0">6</span><select id="userMark_6" onchange="runSimulation()" class="w-full text-[11px] font-bold bg-slate-950 text-white border border-slate-700 rounded px-1 py-0.5"><option value="">—</option><option value="honmei">◎本命</option><option value="taikou">○対抗</option><option value="tana">▲単穴</option><option value="renka">△連下</option><option value="elim">×消し</option><option value="absent">🚫欠場</option></select></div>
               </div>
               <div id="elimStatusText" class="text-[10px] text-slate-400"></div>
             </div>
@@ -2563,8 +2571,14 @@ const UIManager = {
               oriTimeRank: incoming.oriTimeRank || 0,
               visSlit: incoming.visSlit || 0,
               visTurn: incoming.visTurn || 0,
+              isAbsent: !!incoming.isAbsent,
               manualTactic: incoming.manualTactic || "auto"
             };
+            const mkEl = document.getElementById(`userMark_${b}`);
+            if (mkEl) {
+              if (incoming.isAbsent) mkEl.value = "absent";
+              else if (mkEl.value === "absent") mkEl.value = "";
+            }
           }
         }
         if (Array.isArray(data.courseOrder) && data.courseOrder.length === 6) {
@@ -2587,7 +2601,9 @@ const UIManager = {
         const payStr = settledPayoutInfo?.payout3t ? ` ｜ 確定3連単配当: ${settledPayoutInfo.payout3t.toLocaleString()}円` : (oddsCount > 0 ? ` ｜ 3連単オッズ${oddsCount}通り自動取得済` : "");
         const names = [1,2,3,4,5,6].map(i => `${i}.${boatsData[i].name}`).join(" / ");
         const gLabel = data.meta?.raceGrade ? `[${data.meta.raceGrade}] ` : "";
-        if (document.getElementById("fetchStatus")) document.getElementById("fetchStatus").textContent = `✅ 公式反映済 ${gLabel}：${names}${payStr}`;
+        const absList = [1,2,3,4,5,6].filter(i => boatsData[i]?.isAbsent);
+        const absStr = absList.length > 0 ? ` ｜ 🚫欠場:${absList.map(i => i + "号艇").join("・")}(${6 - absList.length}艇立て自動調整)` : "";
+        if (document.getElementById("fetchStatus")) document.getElementById("fetchStatus").textContent = `✅ 公式反映済 ${gLabel}：${names}${absStr}${payStr}`;
         onVenueChange();
         renderBoatCards();
         runSimulation();
@@ -3999,6 +4015,7 @@ const UIManager = {
         });
 
         boatRenderQueue.forEach(item => {
+          if (courseEval[item.courseNo]?.isAbsent) return;
           drawClassicBoatIcon(ctx, item.startX, item.startY, 0.66, item.boatId, 0, 1.0, "");
           ctx.fillStyle = "#0f172a"; ctx.font = "900 13px sans-serif"; ctx.textAlign = "right";
           ctx.fillText(`${item.c}C ${item.cleanName} (${item.atkShort})`, item.startX - 42, item.startY + 4);
@@ -4138,6 +4155,7 @@ const UIManager = {
         const marks = {};
         const honmei = [], taikou = [], tana = [], renka = [];
         const elim = new Set();
+        const absent = new Set();
         for (let b = 1; b <= 6; b++) {
           const v = document.getElementById(`userMark_${b}`)?.value || "";
           marks[b] = v;
@@ -4146,10 +4164,11 @@ const UIManager = {
           else if (v === "tana") tana.push(b);
           else if (v === "renka") renka.push(b);
           else if (v === "elim") elim.add(b);
+          else if (v === "absent") { absent.add(b); elim.add(b); }
         }
         const mode = document.getElementById("userMarkModeSelect")?.value || "mark_center";
         const hasAny = honmei.length + taikou.length + tana.length + renka.length + elim.size > 0;
-        return { marks, honmei, taikou, tana, renka, elim, mode, hasAny };
+        return { marks, honmei, taikou, tana, renka, elim, absent, mode, hasAny };
       }
 
       function getEliminatedBoats() {
@@ -4435,10 +4454,20 @@ const UIManager = {
       const SimulationV3 = {
         runBayesianEngine(courseEval, venue, kadoCourse, ctx, slitFormation, m1Scenario) {
           // 1. 各艇のST分布・AttackIndex・DefenseIndex・DochuIndexを算出
+          const absentSet = ctx.userMarks?.absent || new Set();
+          let effC = 0;
           for (let c = 1; c <= 6; c++) {
             const obj = courseEval[c];
             if (!obj) continue;
-            obj.stDist = StEngine.estimateDistribution(obj, c, kadoCourse, ctx);
+            obj.isAbsent = absentSet.has(obj.boatId);
+            if (!obj.isAbsent) {
+              effC += 1;
+              obj.effectiveCourse = effC; // 欠場による枠詰め後の実質コース
+            } else {
+              obj.effectiveCourse = 0;
+              obj.roleText = "🚫欠場";
+            }
+            obj.stDist = StEngine.estimateDistribution(obj, obj.isAbsent ? c : obj.effectiveCourse, kadoCourse, ctx);
           }
           const defenseIndex = AttackEngine.computeDefenseIndex(courseEval, ctx);
           for (let c = 1; c <= 6; c++) {
@@ -4466,7 +4495,12 @@ const UIManager = {
 
           for (let c = 1; c <= 6; c++) {
             const obj = courseEval[c];
-            let lg = logitFn(empiricalPrior.priorWin1[c] || 8);
+            if (obj.isAbsent) {
+              logits[c] = -99;
+              continue;
+            }
+            const effCourseIdx = obj.effectiveCourse || c;
+            let lg = logitFn(empiricalPrior.priorWin1[effCourseIdx] || 8);
 
             // (a) 攻め指数 vs 防衛指数（ST・展示・伸び・攻め決まり手の直交更新）
             if (c === 1) {
@@ -4514,7 +4548,12 @@ const UIManager = {
             sumExp += expLg[c];
           }
           const p1_m1 = {};
-          for (let c = 1; c <= 6; c++) p1_m1[c] = expLg[c] / (sumExp || 1);
+          let sumExpActive = 0;
+          for (let c = 1; c <= 6; c++) {
+            if (courseEval[c]?.isAbsent) expLg[c] = 0;
+            sumExpActive += expLg[c];
+          }
+          for (let c = 1; c <= 6; c++) p1_m1[c] = courseEval[c]?.isAbsent ? 0 : (expLg[c] / (sumExpActive || 1));
 
           // 5. 展開候補ランキング（複数展開を確率分布で出力）
           const c2Gap = empiricalPrior.c2Gap || {};
@@ -4699,10 +4738,17 @@ const UIManager = {
 
           for (let c = 1; c <= 6; c++) {
             const obj = courseEval[c];
-            obj.unifiedWinPct = Math.round(winByBoat[obj.boatId] * 1000) / 10;
-            obj.unifiedTriPct = Math.round(triByBoat[obj.boatId] * 1000) / 10;
-            // firstScore も周辺1着率と完全整合させる
-            obj.firstScore = Math.round(60 + obj.unifiedWinPct * 1.45);
+            if (obj.isAbsent) {
+              obj.unifiedWinPct = 0;
+              obj.unifiedTriPct = 0;
+              obj.attackIndex = 0;
+              obj.dochuIndex = 0;
+              obj.firstScore = 0;
+            } else {
+              obj.unifiedWinPct = Math.round(winByBoat[obj.boatId] * 1000) / 10;
+              obj.unifiedTriPct = Math.round(triByBoat[obj.boatId] * 1000) / 10;
+              obj.firstScore = Math.round(60 + obj.unifiedWinPct * 1.45);
+            }
           }
 
           // エントロピー（レースの混戦度）
@@ -5367,12 +5413,12 @@ const UIManager = {
           const isManual = b.manualTactic && b.manualTactic !== "auto";
           const uMarkMap = getUserMarks().marks;
           const uMarkVal = uMarkMap[obj.boatId] || "";
-          const isElim = uMarkVal === "elim";
-          const markGlyph = { honmei: "◎", taikou: "○", tana: "▲", renka: "△", elim: "❌" }[uMarkVal] || "";
+          const isElim = (uMarkVal === "elim" || uMarkVal === "absent" || !!obj.isAbsent);
+          const markGlyph = { honmei: "◎", taikou: "○", tana: "▲", renka: "△", elim: "❌", absent: "🚫" }[uMarkVal] || "";
           const rankIcon = markGlyph || (idx === 0 ? "🥇" : idx === 1 ? "🥈" : idx === 2 ? "🥉" : "");
           return `
             <tr class="${isElim ? "opacity-45 line-through bg-rose-950/20" : (idx === 0 ? "bg-sky-950/30" : "")}">
-              <td class="py-1.5 font-mono font-bold ${obj.isKado ? "text-rose-400" : "text-slate-300"}">${obj.courseNo}C${obj.isKado ? "角" : ""}</td>
+              <td class="py-1.5 font-mono font-bold ${obj.isAbsent ? "text-rose-500" : (obj.isKado ? "text-rose-400" : "text-slate-300")}">${obj.isAbsent ? "欠場" : `${obj.courseNo}C${obj.effectiveCourse && obj.effectiveCourse !== obj.courseNo ? `→実${obj.effectiveCourse}C` : ""}${obj.isKado ? "角" : ""}`}</td>
               <td class="py-1.5">
                 <div class="flex items-center gap-1.5">
                   <span class="boat-${obj.boatId} w-4 h-4 rounded text-[10px] font-black flex items-center justify-center shrink-0">${obj.boatId}</span>
@@ -5520,15 +5566,109 @@ const UIManager = {
         const sashiNames = sashiBoats.map(x => `${x.courseNo}C:${x.boatId}号艇${x.b.name}`).join("・") || `${c2Obj.courseNo}C:${c2Obj.boatId}号艇${c2Obj.b.name}`;
         const waitNames = waitBoats.map(x => `${x.courseNo}C:${x.boatId}号艇${x.b.name}`).join("・") || `${courseEval[5].boatId}号艇${courseEval[5].b.name}・${courseEval[6].boatId}号艇${courseEval[6].b.name}`;
 
-        const topUnifiedWinner = kimariteStats.inEscapePct >= 50 ? inObj : nonIn1;
-        const secondUnifiedAxis = kimariteStats.inEscapePct >= 50 ? nonIn1 : inObj;
+        // Phase 3: 展開解説レポートの軸・相手・買い目を SimulationV3（120通り確率＆印・消し反映）と完全一致させる
+        const elimNar = getEliminatedBoats();
+        const useElimNar = elimNar.size > 0 && elimNar.size <= 3;
+        const v3Probs = window.lastSimV3?.trifectaProbs || null;
+        const boatObjById = {};
+        arr.forEach(x => { boatObjById[x.boatId] = x; });
+
+        let syncedInFollowers = inFollowers;
+        let syncedNonInWinners = nonInWinners;
+        let syncedNf = nonIn1Followers;
+        let syncedNg = nonIn2Followers;
+        let syncedTop6 = [];
+        let syncedPatternACombos = [];
+        let syncedPatternBCombos = [];
+
+        if (v3Probs) {
+          const validTriEntries = Object.entries(v3Probs).filter(([combo, p]) => {
+            if (p <= 0) return false;
+            if (!useElimNar) return true;
+            const [a, b, c] = combo.split("-").map(Number);
+            return !elimNar.has(a) && !elimNar.has(b) && !elimNar.has(c);
+          });
+          const sumV = validTriEntries.reduce((s, [, p]) => s + p, 0) || 1;
+          const normEntries = validTriEntries
+            .map(([combo, p]) => ({ combo, p: p / sumV, parts: combo.split("-").map(Number) }))
+            .sort((a, b) => b.p - a.p);
+
+          syncedTop6 = normEntries.slice(0, 6);
+          syncedPatternACombos = normEntries.filter(x => x.parts[0] === inObj.boatId).slice(0, 4);
+          syncedPatternBCombos = normEntries.filter(x => x.parts[0] !== inObj.boatId).slice(0, 4);
+
+          // 1C逃げ時の2・3着相手順を120通り分布から厳密に周辺化
+          const inFollowProb = {};
+          normEntries.filter(x => x.parts[0] === inObj.boatId).forEach(x => {
+            inFollowProb[x.parts[1]] = (inFollowProb[x.parts[1]] || 0) + x.p * 1.4;
+            inFollowProb[x.parts[2]] = (inFollowProb[x.parts[2]] || 0) + x.p * 0.85;
+          });
+          syncedInFollowers = arr
+            .filter(x => x.boatId !== inObj.boatId && (!useElimNar || !elimNar.has(x.boatId)))
+            .sort((a, b) => (inFollowProb[b.boatId] || 0) - (inFollowProb[a.boatId] || 0));
+          if (syncedInFollowers.length < 4) syncedInFollowers = inFollowers;
+
+          // 非イン1着候補順を120通り分布から厳密に周辺化
+          const nonInWinProb = {};
+          normEntries.filter(x => x.parts[0] !== inObj.boatId).forEach(x => {
+            nonInWinProb[x.parts[0]] = (nonInWinProb[x.parts[0]] || 0) + x.p;
+          });
+          syncedNonInWinners = arr
+            .filter(x => x.boatId !== inObj.boatId && (!useElimNar || !elimNar.has(x.boatId)))
+            .sort((a, b) => (nonInWinProb[b.boatId] || 0) - (nonInWinProb[a.boatId] || 0));
+          if (syncedNonInWinners.length < 2) syncedNonInWinners = nonInWinners;
+
+          const rankFollowersFor = (wBoatId, fallbackList) => {
+            const fp = {};
+            normEntries.filter(x => x.parts[0] === wBoatId).forEach(x => {
+              fp[x.parts[1]] = (fp[x.parts[1]] || 0) + x.p * 1.4;
+              fp[x.parts[2]] = (fp[x.parts[2]] || 0) + x.p * 0.85;
+            });
+            const list = arr
+              .filter(x => x.boatId !== wBoatId && (!useElimNar || !elimNar.has(x.boatId)))
+              .sort((a, b) => (fp[b.boatId] || 0) - (fp[a.boatId] || 0));
+            return list.length >= 3 ? list : fallbackList;
+          };
+          syncedNf = rankFollowersFor(syncedNonInWinners[0].boatId, nonIn1Followers);
+          syncedNg = rankFollowersFor(syncedNonInWinners[1].boatId, nonIn2Followers);
+        }
+
+        const nInP1 = syncedInFollowers[0] || inP1;
+        const nInP2 = syncedInFollowers[1] || inP2;
+        const nInP3 = syncedInFollowers[2] || inP3;
+        const nInP4 = syncedInFollowers[3] || inP4;
+        const nNonIn1 = syncedNonInWinners[0] || nonIn1;
+        const nNonIn2 = syncedNonInWinners[1] || nonIn2;
+        const nNf1 = syncedNf[0] || nf1;
+        const nNf2 = syncedNf[1] || nf2;
+        const nNf3 = syncedNf[2] || nf3;
+        const nNg1 = syncedNg[0] || ng1;
+        const nNg2 = syncedNg[1] || ng2;
+
+        // 1着最有力軸・対抗筆頭も「自信の6点」と同じ1着確率順で決定
+        const sortedByWinV3 = [...arr]
+          .filter(x => !useElimNar || !elimNar.has(x.boatId))
+          .sort((a, b) => (b.unifiedWinPct || 0) - (a.unifiedWinPct || 0));
+        const topUnifiedWinner = sortedByWinV3[0] || (kimariteStats.inEscapePct >= 50 ? inObj : nNonIn1);
+        const secondUnifiedAxis = sortedByWinV3[1] || (topUnifiedWinner.boatId === inObj.boatId ? nNonIn1 : inObj);
+        const top6SummaryStr = syncedTop6.length
+          ? syncedTop6.map(x => `${x.combo}(${(x.p * 100).toFixed(1)}%)`).join(" ／ ")
+          : `${inObj.boatId}-${nInP1.boatId}-${nInP2.boatId}`;
+        const patAComboStr = syncedPatternACombos.length
+          ? syncedPatternACombos.map(x => x.combo).join("・")
+          : `${inObj.boatId}-${nInP1.boatId}${nInP2.boatId}-${nInP1.boatId}${nInP2.boatId}${nInP3.boatId}`;
+        const patBComboStr = syncedPatternBCombos.length
+          ? syncedPatternBCombos.map(x => x.combo).join("・")
+          : `${nNonIn1.boatId}-${nNf1.boatId}${nNf2.boatId}-${nNf1.boatId}${nNf2.boatId}${nNf3.boatId}`;
+
         const longHtml = `
           <div class="bg-amber-950/40 border-2 border-amber-500/50 rounded-lg p-2.5 space-y-1 mb-2">
             <div class="text-amber-300 font-black flex items-center justify-between">
               <span>🌟 【全データ一本化・最終展開結論（実力×機力×ST×水面×戦術スジ統合）】</span>
               <span class="text-[10px] bg-amber-400 text-slate-950 font-black px-2 py-0.5 rounded">一本化結論</span>
             </div>
-            <p>全ファクター（選手成績・複合機力・ST優位性・水面環境・他艇戦術連動）を一本化した結果、<strong>1着最有力軸は ${topUnifiedWinner.courseNo}コース ${topUnifiedWinner.boatId}号艇（${topUnifiedWinner.b.name} ／ ${topUnifiedWinner.roleText}・統合1着率 ${(topUnifiedWinner.unifiedWinPct || 0).toFixed(1)}%）</strong>、<strong>逆転・対抗筆頭は ${secondUnifiedAxis.courseNo}コース ${secondUnifiedAxis.boatId}号艇（${secondUnifiedAxis.b.name} ／ ${secondUnifiedAxis.roleText}・統合1着率 ${(secondUnifiedAxis.unifiedWinPct || 0).toFixed(1)}%）</strong>と判定しました。${nonIn1.attackType === "makuri_nosqueeze" ? `特に${nonIn1.courseNo}コースが<strong>【絞らないまくり(ツケマイ)】</strong>を仕掛ける展開では、内枠の2コース（${c2Obj.boatId}号艇・${c2Obj.b.name}）がスリットで潰されず懐を差して残る<strong>「${nonIn1.boatId}-${c2Obj.boatId}」「${c2Obj.boatId}-${nonIn1.boatId}」</strong>スジが急浮上します。` : ""}</p>
+            <p>全ファクター（103,857R実測Prior・攻め/道中指数・ST分布・水面環境・予想印/消し）を統合した結果、<strong>1着最有力軸は ${topUnifiedWinner.courseNo}コース ${topUnifiedWinner.boatId}号艇（${topUnifiedWinner.b.name} ／ ${topUnifiedWinner.roleText}・統合1着率 ${(topUnifiedWinner.unifiedWinPct || 0).toFixed(1)}%）</strong>、<strong>対抗筆頭は ${secondUnifiedAxis.courseNo}コース ${secondUnifiedAxis.boatId}号艇（${secondUnifiedAxis.b.name} ／ ${secondUnifiedAxis.roleText}・統合1着率 ${(secondUnifiedAxis.unifiedWinPct || 0).toFixed(1)}%）</strong>と判定しました。${nNonIn1.attackType === "makuri_nosqueeze" ? `特に${nNonIn1.courseNo}コースが<strong>【絞らないまくり(ツケマイ)】</strong>を仕掛ける展開では、内枠の2コース（${c2Obj.boatId}号艇・${c2Obj.b.name}）が懐を差して残る<strong>「${nNonIn1.boatId}-${c2Obj.boatId}」「${c2Obj.boatId}-${nNonIn1.boatId}」</strong>スジが浮上します。` : ""}</p>
+            <p class="text-[11px] text-amber-200 font-mono pt-0.5">🎯 <strong>自信の6点（ジャッジと完全同期）</strong>：${top6SummaryStr}</p>
           </div>
           <div class="space-y-1 border-b border-slate-800 pb-2">
             <div class="text-sky-400 font-bold">① 水面・気象環境 ＆ レースグレード分析</div>
@@ -5558,14 +5698,14 @@ const UIManager = {
               <span>🟦 【パターンA：イン逃げ本線シナリオ】</span>
               <span class="text-[11px] bg-sky-500 text-slate-950 font-black px-2 py-0.5 rounded">成立確率 ${kimariteStats.inEscapePct}%</span>
             </div>
-            <p>1コース<strong>${inObj.boatId}号艇（${inObj.b.name}）</strong>が先マイ押し切り（逃げ成功率${inObj.effMakuriRate.toFixed(1)}%）。2番手争いは、${inP1.roleText}から追走する<strong>${inP1.boatId}号艇（${inP1.b.name}）</strong>と、${inP2.roleText}で浮上する<strong>${inP2.boatId}号艇（${inP2.b.name}）</strong>が軸。3着ヒモには展開待ち連対率の高い<strong>${inP3.boatId}号艇（${inP3.b.name}）・${inP4.boatId}号艇（${inP4.b.name}）</strong>までケアした<strong>「${inObj.boatId}-${inP1.boatId}${inP2.boatId}-${inP1.boatId}${inP2.boatId}${inP3.boatId}${inP4.boatId}」</strong>が本線です。</p>
+            <p>1コース<strong>${inObj.boatId}号艇（${inObj.b.name}）</strong>が先マイ押し切り。2番手争いは120通り確率上位の<strong>${nInP1.boatId}号艇（${nInP1.b.name} / ${nInP1.roleText}）</strong>と<strong>${nInP2.boatId}号艇（${nInP2.b.name} / ${nInP2.roleText}）</strong>が軸で、3着ヒモに<strong>${nInP3.boatId}号艇（${nInP3.b.name}）・${nInP4.boatId}号艇（${nInP4.b.name}）</strong>を配した<strong>「${patAComboStr}」</strong>がイン逃げ本線です。</p>
           </div>
           <div class="bg-rose-950/40 border border-rose-500/40 rounded-lg p-2.5 space-y-1">
             <div class="text-rose-300 font-bold flex items-center justify-between">
               <span>🟥 【パターンB：イン逃げ以外（差し・まくり・展開待ち逆転）シナリオ】</span>
               <span class="text-[11px] bg-rose-500 text-white font-black px-2 py-0.5 rounded">成立確率 ${kimariteStats.nonInPct}%</span>
             </div>
-            <p>インの${inObj.boatId}号艇が敗れる場合、逆転1着の筆頭はコース別攻め成功率上位の<strong>${nonIn1.courseNo}コース${nonIn1.boatId}号艇（${nonIn1.b.name} / ${nonIn1.roleText}）</strong>、対抗アタマは<strong>${nonIn2.courseNo}コース${nonIn2.boatId}号艇（${nonIn2.b.name} / ${nonIn2.roleText}）</strong>。${nonIn1.boatId}号艇が攻めた際、スジ連動する<strong>${nf1.boatId}号艇（${nf1.b.name}）</strong>と展開待ちから突き抜ける<strong>${nf2.boatId}号艇（${nf2.b.name}）</strong>への<strong>「${nonIn1.boatId}-${nf1.boatId}${nf2.boatId}-${nf1.boatId}${nf2.boatId}${nf3.boatId}」</strong>および<strong>「${nonIn2.boatId}-${ng1.boatId}-${ng2.boatId}」</strong>が高配当の勝負目です。</p>
+            <p>インの${inObj.boatId}号艇が敗れる場合、逆転1着の筆頭は<strong>${nNonIn1.courseNo}コース${nNonIn1.boatId}号艇（${nNonIn1.b.name} / ${nNonIn1.roleText}）</strong>、対抗アタマは<strong>${nNonIn2.courseNo}コース${nNonIn2.boatId}号艇（${nNonIn2.b.name} / ${nNonIn2.roleText}）</strong>。連動スジの<strong>${nNf1.boatId}号艇（${nNf1.b.name}）・${nNf2.boatId}号艇（${nNf2.b.name}）</strong>への<strong>「${patBComboStr}」</strong>が非イン逆転の勝負目です。</p>
           </div>
         `;
         document.getElementById("aiNarrativeBox").innerHTML = longHtml;
@@ -5591,7 +5731,10 @@ const UIManager = {
               if (uMarksNow.taikou.length) parts.push(`○${uMarksNow.taikou.join("・")}`);
               if (uMarksNow.tana.length) parts.push(`▲${uMarksNow.tana.join("・")}`);
               if (uMarksNow.renka.length) parts.push(`△${uMarksNow.renka.join("・")}`);
-              if (elimSet.size) parts.push(`×消し:${[...elimSet].sort().join("・")}`);
+              const absentOnly = [...(uMarksNow.absent || [])].sort();
+              const manualElimOnly = [...elimSet].filter(b => !uMarksNow.absent?.has(b)).sort();
+              if (absentOnly.length) parts.push(`🚫欠場:${absentOnly.join("・")}(${6 - absentOnly.length}艇立て・枠詰め補正)`);
+              if (manualElimOnly.length) parts.push(`×消し:${manualElimOnly.join("・")}`);
               const modeLbl = uMarksNow.mode === "honmei_1st" ? "◎アタマ固定" : uMarksNow.mode === "honmei_12" ? "◎1・2着軸流し" : "印中心";
               elimStatusEl.className = "text-[10px] text-amber-300 font-bold";
               elimStatusEl.textContent = `🎯 【${modeLbl}】適用中：${parts.join(" ／ ")}（展開・確率・自信の6点へ反映済）`;
