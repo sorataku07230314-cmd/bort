@@ -518,20 +518,24 @@ def fetch_race_data_from_official(hd: str, jcd: str, rno: int) -> dict:
             ex_times = {}
             tilt_count = 0
 
-            for tbody in soup_before.select("div.table1 table tbody.is-fs12"):
+            for tb_idx, tbody in enumerate(soup_before.select("div.table1 table tbody.is-fs12")):
                 first_row = tbody.find("tr")
                 if not first_row:
                     continue
                 cells = first_row.find_all("td", recursive=False)
-                if len(cells) < 6:
+                if not cells:
                     continue
-                b_key = normalize_text(cells[0].get_text(" ", strip=True))
+                raw_b_key = normalize_text(cells[0].get_text(" ", strip=True))
+                b_key = raw_b_key if re.fullmatch(r"[1-6]", raw_b_key) else str(tb_idx + 1)
                 if b_key not in data["boats"]:
                     continue
                 bef_tbody_txt = normalize_text(tbody.get_text(" ", strip=True))
                 bef_tbody_cls = " ".join(tbody.get("class") or [])
                 if ("is-miss" in bef_tbody_cls) or bool(tbody.select_one(".is-miss")) or ("欠場" in bef_tbody_txt):
                     data["boats"][b_key]["isAbsent"] = True
+                    continue
+                if len(cells) < 6:
+                    continue
 
                 b_name_cell = normalize_text(cells[2].get_text(" ", strip=True))
                 if b_name_cell and "号艇" in data["boats"][b_key]["name"]:
@@ -583,7 +587,19 @@ def fetch_race_data_from_official(hd: str, jcd: str, rno: int) -> dict:
                                 st_val = float("0" + raw_t) if raw_t.startswith(".") else float(raw_t)
                                 data["boats"][b_str]["exSt"] = st_val
 
-            if len(detected_order) == 6:
+            # 展示タイムまたはスタート展示に一部艇が欠けている場合も欠場として補完検知
+            if 3 <= len(ex_times) < 6:
+                for bk in ("1", "2", "3", "4", "5", "6"):
+                    if bk in data["boats"] and bk not in ex_times:
+                        data["boats"][bk]["isAbsent"] = True
+            if 3 <= len(detected_order) < 6:
+                for bnum in range(1, 7):
+                    if bnum not in detected_order and str(bnum) in data["boats"]:
+                        data["boats"][str(bnum)]["isAbsent"] = True
+                # 欠場艇を末尾へ置いた6要素の進入配列を生成
+                missing_boats = [bnum for bnum in range(1, 7) if bnum not in detected_order]
+                data["courseOrder"] = detected_order + missing_boats
+            elif len(detected_order) == 6:
                 data["courseOrder"] = detected_order
 
             w_text = normalize_text(soup_before.get_text(" ", strip=True))
@@ -604,7 +620,8 @@ def fetch_race_data_from_official(hd: str, jcd: str, rno: int) -> dict:
                 "windSpeedAvailable": wind_m is not None,
                 "waveAvailable": wave_m is not None,
             }
-            if len(ex_times) < 6:
+            active_boat_cnt = 6 - len(data["absentBoats"])
+            if len(ex_times) < active_boat_cnt:
                 data["warnings"].append("展示タイム未公開（出走表データを反映済み）")
         except Exception as e:
             data["warnings"].append(f"直前情報補足: {e}")
@@ -617,6 +634,14 @@ def fetch_race_data_from_official(hd: str, jcd: str, rno: int) -> dict:
             res_odds = _FastResp(odds_status, odds_text)
             soup_odds = BeautifulSoup(res_odds.text, "html.parser")
             odds_Cells = [normalize_text(td.get_text(strip=True)) for td in soup_odds.select("td.oddsPoint")]
+            # 3連単オッズ表で特定号艇の1着列(20通り)がすべて「欠場」なら欠場確定
+            if len(odds_Cells) == 120:
+                for col_b in range(1, 7):
+                    col_vals = [odds_Cells[row_i * 6 + (col_b - 1)] for row_i in range(20)]
+                    if all("欠場" in v for v in col_vals):
+                        if str(col_b) in data["boats"]:
+                            data["boats"][str(col_b)]["isAbsent"] = True
+                data["absentBoats"] = [int(k) for k, v in data["boats"].items() if v.get("isAbsent")]
             if len(odds_Cells) == 120:
                 for col in range(6):
                     fst = col + 1
@@ -1517,12 +1542,12 @@ ULTIMATE_HTML_TEMPLATE = r"""<!doctype html>
                 </div>
               </div>
               <div class="grid grid-cols-3 sm:grid-cols-6 gap-1.5 text-[11px]">
-                <div class="flex items-center justify-between gap-1 px-1.5 py-1 rounded border border-slate-700 bg-slate-900"><span class="boat-1 w-4 h-4 rounded text-[10px] font-black flex items-center justify-center shrink-0">1</span><select id="userMark_1" onchange="runSimulation()" class="w-full text-[11px] font-bold bg-slate-950 text-white border border-slate-700 rounded px-1 py-0.5"><option value="">—</option><option value="honmei">◎本命</option><option value="taikou">○対抗</option><option value="tana">▲単穴</option><option value="renka">△連下</option><option value="elim">×消し</option><option value="absent">🚫欠場</option></select></div>
-                <div class="flex items-center justify-between gap-1 px-1.5 py-1 rounded border border-slate-700 bg-slate-900"><span class="boat-2 w-4 h-4 rounded text-[10px] font-black flex items-center justify-center shrink-0">2</span><select id="userMark_2" onchange="runSimulation()" class="w-full text-[11px] font-bold bg-slate-950 text-white border border-slate-700 rounded px-1 py-0.5"><option value="">—</option><option value="honmei">◎本命</option><option value="taikou">○対抗</option><option value="tana">▲単穴</option><option value="renka">△連下</option><option value="elim">×消し</option><option value="absent">🚫欠場</option></select></div>
-                <div class="flex items-center justify-between gap-1 px-1.5 py-1 rounded border border-slate-700 bg-slate-900"><span class="boat-3 w-4 h-4 rounded text-[10px] font-black flex items-center justify-center shrink-0">3</span><select id="userMark_3" onchange="runSimulation()" class="w-full text-[11px] font-bold bg-slate-950 text-white border border-slate-700 rounded px-1 py-0.5"><option value="">—</option><option value="honmei">◎本命</option><option value="taikou">○対抗</option><option value="tana">▲単穴</option><option value="renka">△連下</option><option value="elim">×消し</option><option value="absent">🚫欠場</option></select></div>
-                <div class="flex items-center justify-between gap-1 px-1.5 py-1 rounded border border-slate-700 bg-slate-900"><span class="boat-4 w-4 h-4 rounded text-[10px] font-black flex items-center justify-center shrink-0">4</span><select id="userMark_4" onchange="runSimulation()" class="w-full text-[11px] font-bold bg-slate-950 text-white border border-slate-700 rounded px-1 py-0.5"><option value="">—</option><option value="honmei">◎本命</option><option value="taikou">○対抗</option><option value="tana">▲単穴</option><option value="renka">△連下</option><option value="elim">×消し</option><option value="absent">🚫欠場</option></select></div>
-                <div class="flex items-center justify-between gap-1 px-1.5 py-1 rounded border border-slate-700 bg-slate-900"><span class="boat-5 w-4 h-4 rounded text-[10px] font-black flex items-center justify-center shrink-0">5</span><select id="userMark_5" onchange="runSimulation()" class="w-full text-[11px] font-bold bg-slate-950 text-white border border-slate-700 rounded px-1 py-0.5"><option value="">—</option><option value="honmei">◎本命</option><option value="taikou">○対抗</option><option value="tana">▲単穴</option><option value="renka">△連下</option><option value="elim">×消し</option><option value="absent">🚫欠場</option></select></div>
-                <div class="flex items-center justify-between gap-1 px-1.5 py-1 rounded border border-slate-700 bg-slate-900"><span class="boat-6 w-4 h-4 rounded text-[10px] font-black flex items-center justify-center shrink-0">6</span><select id="userMark_6" onchange="runSimulation()" class="w-full text-[11px] font-bold bg-slate-950 text-white border border-slate-700 rounded px-1 py-0.5"><option value="">—</option><option value="honmei">◎本命</option><option value="taikou">○対抗</option><option value="tana">▲単穴</option><option value="renka">△連下</option><option value="elim">×消し</option><option value="absent">🚫欠場</option></select></div>
+                <div class="flex items-center justify-between gap-1 px-1.5 py-1 rounded border border-slate-700 bg-slate-900"><span class="boat-1 w-4 h-4 rounded text-[10px] font-black flex items-center justify-center shrink-0">1</span><select id="userMark_1" onchange="onUserMarkChange()" class="w-full text-[11px] font-bold bg-slate-950 text-white border border-slate-700 rounded px-1 py-0.5"><option value="">—</option><option value="honmei">◎本命</option><option value="taikou">○対抗</option><option value="tana">▲単穴</option><option value="renka">△連下</option><option value="elim">×消し</option><option value="absent">🚫欠場</option></select></div>
+                <div class="flex items-center justify-between gap-1 px-1.5 py-1 rounded border border-slate-700 bg-slate-900"><span class="boat-2 w-4 h-4 rounded text-[10px] font-black flex items-center justify-center shrink-0">2</span><select id="userMark_2" onchange="onUserMarkChange()" class="w-full text-[11px] font-bold bg-slate-950 text-white border border-slate-700 rounded px-1 py-0.5"><option value="">—</option><option value="honmei">◎本命</option><option value="taikou">○対抗</option><option value="tana">▲単穴</option><option value="renka">△連下</option><option value="elim">×消し</option><option value="absent">🚫欠場</option></select></div>
+                <div class="flex items-center justify-between gap-1 px-1.5 py-1 rounded border border-slate-700 bg-slate-900"><span class="boat-3 w-4 h-4 rounded text-[10px] font-black flex items-center justify-center shrink-0">3</span><select id="userMark_3" onchange="onUserMarkChange()" class="w-full text-[11px] font-bold bg-slate-950 text-white border border-slate-700 rounded px-1 py-0.5"><option value="">—</option><option value="honmei">◎本命</option><option value="taikou">○対抗</option><option value="tana">▲単穴</option><option value="renka">△連下</option><option value="elim">×消し</option><option value="absent">🚫欠場</option></select></div>
+                <div class="flex items-center justify-between gap-1 px-1.5 py-1 rounded border border-slate-700 bg-slate-900"><span class="boat-4 w-4 h-4 rounded text-[10px] font-black flex items-center justify-center shrink-0">4</span><select id="userMark_4" onchange="onUserMarkChange()" class="w-full text-[11px] font-bold bg-slate-950 text-white border border-slate-700 rounded px-1 py-0.5"><option value="">—</option><option value="honmei">◎本命</option><option value="taikou">○対抗</option><option value="tana">▲単穴</option><option value="renka">△連下</option><option value="elim">×消し</option><option value="absent">🚫欠場</option></select></div>
+                <div class="flex items-center justify-between gap-1 px-1.5 py-1 rounded border border-slate-700 bg-slate-900"><span class="boat-5 w-4 h-4 rounded text-[10px] font-black flex items-center justify-center shrink-0">5</span><select id="userMark_5" onchange="onUserMarkChange()" class="w-full text-[11px] font-bold bg-slate-950 text-white border border-slate-700 rounded px-1 py-0.5"><option value="">—</option><option value="honmei">◎本命</option><option value="taikou">○対抗</option><option value="tana">▲単穴</option><option value="renka">△連下</option><option value="elim">×消し</option><option value="absent">🚫欠場</option></select></div>
+                <div class="flex items-center justify-between gap-1 px-1.5 py-1 rounded border border-slate-700 bg-slate-900"><span class="boat-6 w-4 h-4 rounded text-[10px] font-black flex items-center justify-center shrink-0">6</span><select id="userMark_6" onchange="onUserMarkChange()" class="w-full text-[11px] font-bold bg-slate-950 text-white border border-slate-700 rounded px-1 py-0.5"><option value="">—</option><option value="honmei">◎本命</option><option value="taikou">○対抗</option><option value="tana">▲単穴</option><option value="renka">△連下</option><option value="elim">×消し</option><option value="absent">🚫欠場</option></select></div>
               </div>
               <div id="elimStatusText" class="text-[10px] text-slate-400"></div>
             </div>
@@ -2673,7 +2698,8 @@ const UIManager = {
               : `捲${(d.makuriRate || 7).toFixed(1)}% / 捲差${(d.makurisashiRate || 6).toFixed(1)}% / 差${(d.sashiRate || 3).toFixed(1)}%`;
 
           const card = document.createElement("div");
-          card.className = "bg-slate-900 border border-slate-800 rounded-xl overflow-hidden";
+          const isCardAbsent = !!b.isAbsent || (document.getElementById(`userMark_${b.id}`)?.value === "absent");
+          card.className = isCardAbsent ? "bg-rose-950/25 border border-rose-500/60 rounded-xl p-2.5 space-y-1.5 opacity-60" : "bg-slate-900 border border-slate-800 rounded-xl overflow-hidden";
           card.innerHTML = `
           <div class="p-2.5 flex flex-wrap items-center justify-between gap-2">
             <div class="flex items-center gap-1.5 flex-wrap">
@@ -4175,6 +4201,14 @@ const UIManager = {
         return getUserMarks().elim;
       }
 
+      function onUserMarkChange() {
+        for (let b = 1; b <= 6; b++) {
+          if (boatsData[b]) boatsData[b].isAbsent = (document.getElementById(`userMark_${b}`)?.value === "absent");
+        }
+        renderBoatCards();
+        runSimulation();
+      }
+
       function resetUserMarks() {
         for (let b = 1; b <= 6; b++) {
           const el = document.getElementById(`userMark_${b}`);
@@ -4182,6 +4216,8 @@ const UIManager = {
         }
         const mEl = document.getElementById("userMarkModeSelect");
         if (mEl) mEl.value = "mark_center";
+        for (let b = 1; b <= 6; b++) { if (boatsData[b]) boatsData[b].isAbsent = false; }
+        renderBoatCards();
         runSimulation();
       }
       function resetEliminatedBoats() { resetUserMarks(); }
