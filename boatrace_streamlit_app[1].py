@@ -1592,7 +1592,18 @@ ULTIMATE_HTML_TEMPLATE = r"""<!doctype html>
                 <div class="flex items-center gap-1.5">
                   <span class="text-xs font-black text-amber-300">💰 オッズ3レンジ別 推奨買い目（本命・中穴・万舟）</span>
                 </div>
-                <span id="oddsRangeSourceBadge" class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">解析中</span>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <select id="rangeTicketCountSelect" onchange="runSimulation()" class="text-[10px] font-bold text-amber-200 bg-slate-900 border border-amber-500/40 rounded px-1.5 py-0.5">
+                    <option value="2">各 2点</option>
+                    <option value="3">各 3点</option>
+                    <option value="4">各 4点</option>
+                    <option value="6" selected>各 6点</option>
+                    <option value="8">各 8点</option>
+                    <option value="10">各 10点</option>
+                    <option value="12">各 12点</option>
+                  </select>
+                  <span id="oddsRangeSourceBadge" class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">解析中</span>
+                </div>
               </div>
               <div id="oddsRangeBetsGrid" class="grid grid-cols-1 gap-2 text-xs"></div>
             </div>
@@ -4887,10 +4898,11 @@ const UIManager = {
       };
 
 
-      function buildOddsRangeBets(eval120) {
+      function buildOddsRangeBets(eval120, countPerRange = 6) {
         if (!Array.isArray(eval120) || eval120.length === 0) {
-          return { hasLive: false, ranges: [] };
+          return { hasLive: false, countPerRange, ranges: [] };
         }
+        const nPick = Math.max(1, Number(countPerRange || 6));
         const hasLive = eval120.some(x => x.hasLiveOdds);
         const calcSynth = (list) => {
           const invSum = list.reduce((s, x) => s + (1 / Math.max(1.1, x.odds || 10)), 0);
@@ -4898,7 +4910,7 @@ const UIManager = {
         };
         const makeRange = (key, title, rangeLabel, badgeCls, borderCls, filterFn, scoreFn) => {
           const pool = eval120.filter(filterFn).sort((a, b) => scoreFn(b) - scoreFn(a));
-          const picked = pool.slice(0, 6);
+          const picked = pool.slice(0, nPick);
           const synthOdds = calcSynth(picked);
           const hitProbSum = Math.round(picked.reduce((s, x) => s + (x.prob || 0), 0) * 10) / 10;
           const maxEv = picked.length ? Math.max(...picked.map(x => x.ev || 0)) : 0;
@@ -4956,7 +4968,8 @@ const UIManager = {
         const grid = document.getElementById("oddsRangeBetsGrid");
         const badge = document.getElementById("oddsRangeSourceBadge");
         if (!grid) return;
-        const res = buildOddsRangeBets(eval120);
+        const rCount = Number(document.getElementById("rangeTicketCountSelect")?.value || 6);
+        const res = buildOddsRangeBets(eval120, rCount);
         window.lastOddsRangeBets = res;
         if (badge) {
           const liveCnt = eval120 ? eval120.filter(x => x.hasLiveOdds).length : 0;
@@ -5064,7 +5077,7 @@ const UIManager = {
 
       function buildRecommendedFormation(combos) {
         if (!Array.isArray(combos) || combos.length === 0) return "";
-        // 1着艇ごとにグルーピングして簡潔なフォーメーション表記を生成
+        const n = combos.length;
         const byHead = {};
         combos.forEach(c => {
           const str = typeof c === "string" ? c : c.combo;
@@ -5075,37 +5088,28 @@ const UIManager = {
         });
         const heads = Object.keys(byHead).map(Number).sort((x, y) => byHead[y].length - byHead[x].length);
 
-        // 単一アタマ6点（または上位6点が1アタマに集中している場合）
-        if (heads.length === 1) {
-          const h = heads[0];
-          const list = byHead[h];
+        const formatHeadGroup = (h, list) => {
           const s2 = [...new Set(list.map(x => x[1]))];
           const s3 = [...new Set(list.map(x => x[2]))];
-          // 全組み合わせ点数を計算
           let fullCnt = 0;
           s2.forEach(b => s3.forEach(d => { if (b !== d && b !== h && d !== h) fullCnt++; }));
-          if (fullCnt === list.length) {
-            return `${h}-${s2.join("")}-${s3.join("")}（${list.length}点）`;
-          }
-          // 2着2艇×3着4艇(重複除き6点)または2着3艇×3着3艇(6点)に整形
-          if (s2.length === 2 && s3.length >= 4) {
-            return `${h}-${s2.join("")}-${s3.slice(0, 4).join("")}（6点）`;
-          }
-          if (s2.length >= 3 && s3.length >= 3) {
-            const top3 = s2.slice(0, 3);
-            return `${h}-${top3.join("")}-${top3.join("")}（6点BOX流し）`;
-          }
-          return `${h}-${s2.join("")}-${s3.join("")}（厳選${list.length}点）`;
+          const expr = `${h}-${s2.join("")}-${s3.join("")}`;
+          return { expr, fullCnt, cnt: list.length };
+        };
+
+        if (heads.length === 1) {
+          const g = formatHeadGroup(heads[0], byHead[heads[0]]);
+          if (g.fullCnt === n) return `${g.expr}（${n}点）`;
+          return `${g.expr}（全${g.fullCnt}点中 厳選${n}点）`;
         }
 
-        // 複数アタマの場合（例: 1-23-234 / 4-15-125）
-        const parts = heads.slice(0, 2).map(h => {
-          const list = byHead[h];
-          const s2 = [...new Set(list.map(x => x[1]))];
-          const s3 = [...new Set(list.map(x => x[2]))];
-          return `${h}-${s2.join("")}-${s3.join("")}`;
+        const shownHeads = heads.slice(0, 3);
+        const parts = shownHeads.map(h => {
+          const g = formatHeadGroup(h, byHead[h]);
+          return `${g.expr}[${g.cnt}点]`;
         });
-        return `${parts.join(" ／ ")}（計${combos.length}点）`;
+        const extraHeads = heads.length > 3 ? ` 他${heads.length - 3}頭` : "";
+        return `${parts.join(" ／ ")}${extraHeads}（計${n}点）`;
       }
 
       function computePredictionConfidence(simV3, courseEval, ctx) {
@@ -5161,10 +5165,11 @@ const UIManager = {
           return !elimConf.has(a) && !elimConf.has(b) && !elimConf.has(c);
         });
         const validSum = validEntries.reduce((s, [, p]) => s + p, 0) || 1;
+        const confTicketCount = Math.max(1, Number(document.getElementById("ticketCountSelect")?.value || 6));
         const topCombos = validEntries
           .map(([combo, p]) => [combo, useElimConf ? (p / validSum) : p])
           .sort((a, b) => b[1] - a[1])
-          .slice(0, 6)
+          .slice(0, confTicketCount)
           .map(([combo, p]) => {
             const pPct = Math.round(p * 1000) / 10;
             const liveO = (typeof liveOddsMap !== "undefined" && liveOddsMap && liveOddsMap[combo]) ? Number(liveOddsMap[combo]) : null;
@@ -5190,6 +5195,7 @@ const UIManager = {
           targetWinPct: top1,
           targetScenarioLabel: topSc.label,
           targetScenarioProb: topSc.prob,
+          ticketCount: confTicketCount,
           topCombos,
           recommendedFormation: buildRecommendedFormation(topCombos),
           bestEvItem,
@@ -5225,7 +5231,7 @@ const UIManager = {
               <span class="font-bold text-white">${conf.targetCourseNo}C <span class="text-amber-300">${conf.targetBoatId}号艇（${conf.targetBoatName}）</span>の ${conf.targetScenarioLabel} <span class="font-mono text-sky-300">(${conf.targetScenarioProb}%)</span></span>
             </div>
             <div class="mt-1 flex flex-wrap items-center gap-1">
-              <span class="text-[10px] text-slate-400">自信の6点:</span>
+              <span class="text-[10px] text-slate-400">自信の${conf.ticketCount || (conf.topCombos || []).length}点:</span>
               ${comboChips}
             </div>
             ${conf.recommendedFormation ? `<div class="mt-1 text-[11px] text-emerald-300 font-bold">📐 おすすめフォーメーション：<span class="font-mono bg-emerald-950/80 border border-emerald-500/50 px-1.5 py-0.5 rounded text-emerald-200">${conf.recommendedFormation}</span></div>` : ""}
@@ -5840,9 +5846,10 @@ const UIManager = {
             .map(([combo, p]) => ({ combo, p: p / sumV, parts: combo.split("-").map(Number) }))
             .sort((a, b) => b.p - a.p);
 
-          syncedTop6 = normEntries.slice(0, 6);
-          syncedPatternACombos = normEntries.filter(x => x.parts[0] === inObj.boatId).slice(0, 6);
-          syncedPatternBCombos = normEntries.filter(x => x.parts[0] !== inObj.boatId).slice(0, 6);
+          const narTicketCount = Math.max(1, Number(document.getElementById("ticketCountSelect")?.value || 6));
+          syncedTop6 = normEntries.slice(0, narTicketCount);
+          syncedPatternACombos = normEntries.filter(x => x.parts[0] === inObj.boatId).slice(0, narTicketCount);
+          syncedPatternBCombos = normEntries.filter(x => x.parts[0] !== inObj.boatId).slice(0, narTicketCount);
 
           // 1C逃げ時の2・3着相手順を120通り分布から厳密に周辺化
           const inFollowProb = {};
@@ -5918,7 +5925,7 @@ const UIManager = {
               <span class="text-[10px] bg-amber-400 text-slate-950 font-black px-2 py-0.5 rounded">一本化結論</span>
             </div>
             <p>全ファクター（103,857R実測Prior・攻め/道中指数・ST分布・水面環境・予想印/消し）を統合した結果、<strong>1着最有力軸は ${topUnifiedWinner.courseNo}コース ${topUnifiedWinner.boatId}号艇（${topUnifiedWinner.b.name} ／ ${topUnifiedWinner.roleText}・統合1着率 ${(topUnifiedWinner.unifiedWinPct || 0).toFixed(1)}%）</strong>、<strong>対抗筆頭は ${secondUnifiedAxis.courseNo}コース ${secondUnifiedAxis.boatId}号艇（${secondUnifiedAxis.b.name} ／ ${secondUnifiedAxis.roleText}・統合1着率 ${(secondUnifiedAxis.unifiedWinPct || 0).toFixed(1)}%）</strong>と判定しました。${nNonIn1.attackType === "makuri_nosqueeze" ? `特に${nNonIn1.courseNo}コースが<strong>【絞らないまくり(ツケマイ)】</strong>を仕掛ける展開では、内枠の2コース（${c2Obj.boatId}号艇・${c2Obj.b.name}）が懐を差して残る<strong>「${nNonIn1.boatId}-${c2Obj.boatId}」「${c2Obj.boatId}-${nNonIn1.boatId}」</strong>スジが浮上します。` : ""}</p>
-            <p class="text-[11px] text-amber-200 font-mono pt-0.5">🎯 <strong>自信の6点（ジャッジと完全同期）</strong>：${top6SummaryStr}</p>
+            <p class="text-[11px] text-amber-200 font-mono pt-0.5">🎯 <strong>自信の${syncedTop6.length}点（ジャッジと完全同期）</strong>：${top6SummaryStr}</p>
             ${mainFormationStr ? `<p class="text-[11px] text-emerald-300 font-mono">📐 <strong>おすすめフォーメーション</strong>：${mainFormationStr}</p>` : ""}
           </div>
           <div class="space-y-1 border-b border-slate-800 pb-2">
@@ -5949,14 +5956,14 @@ const UIManager = {
               <span>🟦 【パターンA：イン逃げ本線シナリオ】</span>
               <span class="text-[11px] bg-sky-500 text-slate-950 font-black px-2 py-0.5 rounded">成立確率 ${kimariteStats.inEscapePct}%</span>
             </div>
-            <p>1コース<strong>${inObj.boatId}号艇（${inObj.b.name}）</strong>が先マイ押し切り。2番手争いは120通り確率上位の<strong>${nInP1.boatId}号艇（${nInP1.b.name} / ${nInP1.roleText}）</strong>と<strong>${nInP2.boatId}号艇（${nInP2.b.name} / ${nInP2.roleText}）</strong>が軸で、3着ヒモに<strong>${nInP3.boatId}号艇（${nInP3.b.name}）・${nInP4.boatId}号艇（${nInP4.b.name}）</strong>を配した<strong>【イン逃げ6点】「${patAComboStr}」</strong>が本線です。${patAFormationStr ? `<br><span class="text-sky-300 font-mono">📐 おすすめフォーメーション：${patAFormationStr}</span>` : ""}</p>
+            <p>1コース<strong>${inObj.boatId}号艇（${inObj.b.name}）</strong>が先マイ押し切り。2番手争いは120通り確率上位の<strong>${nInP1.boatId}号艇（${nInP1.b.name} / ${nInP1.roleText}）</strong>と<strong>${nInP2.boatId}号艇（${nInP2.b.name} / ${nInP2.roleText}）</strong>が軸で、3着ヒモに<strong>${nInP3.boatId}号艇（${nInP3.b.name}）・${nInP4.boatId}号艇（${nInP4.b.name}）</strong>を配した<strong>【イン逃げ${syncedPatternACombos.length}点】「${patAComboStr}」</strong>が本線です。${patAFormationStr ? `<br><span class="text-sky-300 font-mono">📐 おすすめフォーメーション：${patAFormationStr}</span>` : ""}</p>
           </div>
           <div class="bg-rose-950/40 border border-rose-500/40 rounded-lg p-2.5 space-y-1">
             <div class="text-rose-300 font-bold flex items-center justify-between">
               <span>🟥 【パターンB：イン逃げ以外（差し・まくり・展開待ち逆転）シナリオ】</span>
               <span class="text-[11px] bg-rose-500 text-white font-black px-2 py-0.5 rounded">成立確率 ${kimariteStats.nonInPct}%</span>
             </div>
-            <p>インの${inObj.boatId}号艇が敗れる場合、逆転1着の筆頭は<strong>${nNonIn1.courseNo}コース${nNonIn1.boatId}号艇（${nNonIn1.b.name} / ${nNonIn1.roleText}）</strong>、対抗アタマは<strong>${nNonIn2.courseNo}コース${nNonIn2.boatId}号艇（${nNonIn2.b.name} / ${nNonIn2.roleText}）</strong>。連動スジの<strong>${nNf1.boatId}号艇（${nNf1.b.name}）・${nNf2.boatId}号艇（${nNf2.b.name}）</strong>への<strong>【非イン逆転6点】「${patBComboStr}」</strong>が勝負目です。${patBFormationStr ? `<br><span class="text-rose-300 font-mono">📐 おすすめフォーメーション：${patBFormationStr}</span>` : ""}</p>
+            <p>インの${inObj.boatId}号艇が敗れる場合、逆転1着の筆頭は<strong>${nNonIn1.courseNo}コース${nNonIn1.boatId}号艇（${nNonIn1.b.name} / ${nNonIn1.roleText}）</strong>、対抗アタマは<strong>${nNonIn2.courseNo}コース${nNonIn2.boatId}号艇（${nNonIn2.b.name} / ${nNonIn2.roleText}）</strong>。連動スジの<strong>${nNf1.boatId}号艇（${nNf1.b.name}）・${nNf2.boatId}号艇（${nNf2.b.name}）</strong>への<strong>【非イン逆転${syncedPatternBCombos.length}点】「${patBComboStr}」</strong>が勝負目です。${patBFormationStr ? `<br><span class="text-rose-300 font-mono">📐 おすすめフォーメーション：${patBFormationStr}</span>` : ""}</p>
           </div>
         `;
         document.getElementById("aiNarrativeBox").innerHTML = longHtml;
@@ -5988,7 +5995,7 @@ const UIManager = {
               if (manualElimOnly.length) parts.push(`×消し:${manualElimOnly.join("・")}`);
               const modeLbl = uMarksNow.mode === "honmei_1st" ? "◎アタマ固定" : uMarksNow.mode === "honmei_12" ? "◎1・2着軸流し" : "印中心";
               elimStatusEl.className = "text-[10px] text-amber-300 font-bold";
-              elimStatusEl.textContent = `🎯 【${modeLbl}】適用中：${parts.join(" ／ ")}（展開・確率・自信の6点へ反映済）`;
+              elimStatusEl.textContent = `🎯 【${modeLbl}】適用中：${parts.join(" ／ ")}（展開・確率・自信の${ticketCount}点へ反映済）`;
             } else {
               elimStatusEl.className = "text-[10px] text-slate-400";
               elimStatusEl.textContent = "印なし（AI全自動モード）。◎○▲△×をつけると、自分の印を中心に展開と買い目を再構成します。";
@@ -6136,7 +6143,7 @@ const UIManager = {
           `■ 1. 水面・気象環境 ＆ グレード適用基準`,
           `・水面特性: ${venue.name}（${venue.desc}）`,
           `・気象条件: ${windLabel} ／ 波高${wave}cm ／ ${tideLabel}${document.getElementById("stabilizerPlate")?.checked ? " ／ 🛟安定板使用" : ""}${document.getElementById("shortenedLaps")?.checked ? " ／ ⏩周回短縮(2周戦)" : ""}`,
-          `・予想自信度: ランク${window.lastSimV3?.confidence?.rank || "B"}（${window.lastSimV3?.confidence?.score || 50}点 ${window.lastSimV3?.confidence?.stars || "★★★☆☆"}）｜自信対象: ${window.lastSimV3?.confidence?.targetBoatId || 1}号艇の${window.lastSimV3?.confidence?.targetScenarioLabel || "イン逃げ"}（本命6点: ${(window.lastSimV3?.confidence?.topCombos || []).map(c => c.combo).join(" / ")} ／ 📐フォーメーション: ${window.lastSimV3?.confidence?.recommendedFormation || ""}）`,
+          `・予想自信度: ランク${window.lastSimV3?.confidence?.rank || "B"}（${window.lastSimV3?.confidence?.score || 50}点 ${window.lastSimV3?.confidence?.stars || "★★★☆☆"}）｜自信対象: ${window.lastSimV3?.confidence?.targetBoatId || 1}号艇の${window.lastSimV3?.confidence?.targetScenarioLabel || "イン逃げ"}（本命${(window.lastSimV3?.confidence?.topCombos || []).length}点: ${(window.lastSimV3?.confidence?.topCombos || []).map(c => c.combo).join(" / ")} ／ 📐フォーメーション: ${window.lastSimV3?.confidence?.recommendedFormation || ""}）`,
           g1ReportLine,
           ``,
           `■ 2. 進入隊形・コース別攻め成功率 ＆ 直前展示ピックアップ`,
