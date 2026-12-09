@@ -119,32 +119,71 @@ def get_active_venues_for_date(hd: str):
         return []
 
 
-def fetch_latest_odds_only(hd: str, jcd: str, rno: int) -> dict:
-    """出走表設定を保ったまま、公式の最新3連単オッズ(全120通り)と確定配当だけを再取得する"""
+def parse_odds3t_from_html(html_text: str) -> tuple[dict, list[int]]:
+    """公式odds3t HTMLから全120通りオッズ（1,000倍超カンマ付き万舟含む）と欠場号艇を高精度抽出"""
     odds_map = {}
+    absent_cols = []
+    if not html_text:
+        return odds_map, absent_cols
+    soup_odds = BeautifulSoup(html_text, "html.parser")
+    odds_cells = [normalize_text(td.get_text(strip=True)) for td in soup_odds.select("td.oddsPoint")]
+    if len(odds_cells) != 120:
+        # フォールバック：テーブル本体からオッズ表記セルを再走査
+        odds_cells = [
+            normalize_text(td.get_text(strip=True))
+            for td in soup_odds.select("div.table1 tbody.is-p3-0 td.oddsPoint, table td.oddsPoint")
+        ]
+    if len(odds_cells) == 120:
+        for col in range(6):
+            fst = col + 1
+            col_vals = [odds_cells[row * 6 + col] for row in range(20)]
+            if all("欠場" in v for v in col_vals):
+                absent_cols.append(fst)
+            idx_v = 0
+            for snd in range(1, 7):
+                if snd == fst:
+                    continue
+                for trd in range(1, 7):
+                    if trd == fst or trd == snd:
+                        continue
+                    raw_val = col_vals[idx_v]
+                    idx_v += 1
+                    clean_val = raw_val.replace(",", "").replace("倍", "").strip()
+                    if re.fullmatch(r"\d+(?:\.\d+)?", clean_val):
+                        fval = float(clean_val)
+                        if fval > 0:
+                            odds_map[f"{fst}-{snd}-{trd}"] = fval
+    return odds_map, absent_cols
+
+
+def fetch_odds3t_with_retry(session, hd: str, jcd: str, rno: int, initial_html: str = "") -> tuple[dict, list[int]]:
+    """初回HTMLパースに失敗または空の場合、最大2回リトライして確実に3連単オッズを取得する"""
+    if initial_html:
+        omap, acols = parse_odds3t_from_html(initial_html)
+        if omap:
+            return omap, acols
+    odds_url = f"https://www.boatrace.jp/owpc/pc/race/odds3t?rno={rno}&jcd={jcd}&hd={hd}"
+    for attempt in range(2):
+        try:
+            res = session.get(odds_url, timeout=(5, 12))
+            res.encoding = "utf-8"
+            if res.status_code == 200 and res.text:
+                omap, acols = parse_odds3t_from_html(res.text)
+                if omap or "データがありません" in res.text or "発売前" in res.text:
+                    return omap, acols
+        except Exception:
+            pass
+    return {}, []
+
+
+def fetch_latest_odds_only(hd: str, jcd: str, rno: int) -> dict:
+    """出走表設定を保ったまま、公式の最新3連単オッズ(全120通り・万舟カンマ対応・リトライ付)と確定配当を再取得する"""
+    odds_map = {}
+    absent_cols = []
     settled_info = None
     session = make_official_session()
     try:
-        odds_url = f"https://www.boatrace.jp/owpc/pc/race/odds3t?rno={rno}&jcd={jcd}&hd={hd}"
-        res_odds = session.get(odds_url, timeout=(4, 10))
-        res_odds.encoding = "utf-8"
-        soup_odds = BeautifulSoup(res_odds.text, "html.parser")
-        odds_cells = [normalize_text(td.get_text(strip=True)) for td in soup_odds.select("td.oddsPoint")]
-        if len(odds_cells) == 120:
-            for col in range(6):
-                fst = col + 1
-                col_vals = [odds_cells[row * 6 + col] for row in range(20)]
-                idx_v = 0
-                for snd in range(1, 7):
-                    if snd == fst:
-                        continue
-                    for trd in range(1, 7):
-                        if trd == fst or trd == snd:
-                            continue
-                        val_str = col_vals[idx_v]
-                        idx_v += 1
-                        if re.fullmatch(r"\d+(?:\.\d+)?", val_str):
-                            odds_map[f"{fst}-{snd}-{trd}"] = float(val_str)
+        odds_map, absent_cols = fetch_odds3t_with_retry(session, hd, jcd, rno)
     except Exception:
         pass
 
@@ -165,7 +204,14 @@ def fetch_latest_odds_only(hd: str, jcd: str, rno: int) -> dict:
     except Exception:
         pass
 
-    return {"odds3t": odds_map, "settledResult": settled_info}
+    vals = list(odds_map.values())
+    odds_meta = {
+        "count": len(odds_map),
+        "minOdds": min(vals) if vals else None,
+        "maxOdds": max(vals) if vals else None,
+        "isLive": len(odds_map) >= 10,
+    }
+    return {"odds3t": odds_map, "absentBoats": absent_cols, "oddsMeta": odds_meta, "settledResult": settled_info}
 
 
 def detect_race_grade_from_soup(soup: BeautifulSoup) -> tuple[str, str]:
@@ -631,32 +677,20 @@ def fetch_race_data_from_official(hd: str, jcd: str, rno: int) -> dict:
         data["settledResult"] = None
         try:
             odds_status, odds_text = fetched_pages.get("odds3t", (0, ""))
-            res_odds = _FastResp(odds_status, odds_text)
-            soup_odds = BeautifulSoup(res_odds.text, "html.parser")
-            odds_Cells = [normalize_text(td.get_text(strip=True)) for td in soup_odds.select("td.oddsPoint")]
-            # 3連単オッズ表で特定号艇の1着列(20通り)がすべて「欠場」なら欠場確定
-            if len(odds_Cells) == 120:
-                for col_b in range(1, 7):
-                    col_vals = [odds_Cells[row_i * 6 + (col_b - 1)] for row_i in range(20)]
-                    if all("欠場" in v for v in col_vals):
-                        if str(col_b) in data["boats"]:
-                            data["boats"][str(col_b)]["isAbsent"] = True
-                data["absentBoats"] = [int(k) for k, v in data["boats"].items() if v.get("isAbsent")]
-            if len(odds_Cells) == 120:
-                for col in range(6):
-                    fst = col + 1
-                    col_vals = [odds_Cells[row * 6 + col] for row in range(20)]
-                    idx_v = 0
-                    for snd in range(1, 7):
-                        if snd == fst:
-                            continue
-                        for trd in range(1, 7):
-                            if trd == fst or trd == snd:
-                                continue
-                            val_str = col_vals[idx_v]
-                            idx_v += 1
-                            if re.fullmatch(r"\d+(?:\.\d+)?", val_str):
-                                data["odds3t"][f"{fst}-{snd}-{trd}"] = float(val_str)
+            init_html = odds_text if odds_status == 200 else ""
+            omap, absent_cols = fetch_odds3t_with_retry(session, hd, jcd, rno, initial_html=init_html)
+            data["odds3t"] = omap
+            for col_b in absent_cols:
+                if str(col_b) in data["boats"]:
+                    data["boats"][str(col_b)]["isAbsent"] = True
+            data["absentBoats"] = [int(k) for k, v in data["boats"].items() if v.get("isAbsent")]
+            ovals = list(omap.values())
+            data["meta"]["oddsMeta"] = {
+                "count": len(omap),
+                "minOdds": min(ovals) if ovals else None,
+                "maxOdds": max(ovals) if ovals else None,
+                "isLive": len(omap) >= 10,
+            }
         except Exception:
             pass
 
@@ -1552,6 +1586,16 @@ ULTIMATE_HTML_TEMPLATE = r"""<!doctype html>
               <div id="elimStatusText" class="text-[10px] text-slate-400"></div>
             </div>
             <div id="recommendationsContainer" class="space-y-2 max-h-[460px] overflow-y-auto pr-1"></div>
+            <!-- 💰 オッズ3レンジ別 買い目提案（本命・中穴・万舟） -->
+            <div id="oddsRangeBetsCard" class="mt-3 pt-2.5 border-t border-slate-800 space-y-2">
+              <div class="flex flex-wrap items-center justify-between gap-1">
+                <div class="flex items-center gap-1.5">
+                  <span class="text-xs font-black text-amber-300">💰 オッズ3レンジ別 推奨買い目（本命・中穴・万舟）</span>
+                </div>
+                <span id="oddsRangeSourceBadge" class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">解析中</span>
+              </div>
+              <div id="oddsRangeBetsGrid" class="grid grid-cols-1 gap-2 text-xs"></div>
+            </div>
           </div>
 
           <!-- 🧐 新機能：自分の予想を入力してAIが採点・スジ評価するチェッカー -->
@@ -4842,6 +4886,124 @@ const UIManager = {
         }
       };
 
+
+      function buildOddsRangeBets(eval120) {
+        if (!Array.isArray(eval120) || eval120.length === 0) {
+          return { hasLive: false, ranges: [] };
+        }
+        const hasLive = eval120.some(x => x.hasLiveOdds);
+        const calcSynth = (list) => {
+          const invSum = list.reduce((s, x) => s + (1 / Math.max(1.1, x.odds || 10)), 0);
+          return invSum > 0 ? Math.round((1 / invSum) * 10) / 10 : 0;
+        };
+        const makeRange = (key, title, rangeLabel, badgeCls, borderCls, filterFn, scoreFn) => {
+          const pool = eval120.filter(filterFn).sort((a, b) => scoreFn(b) - scoreFn(a));
+          const picked = pool.slice(0, 6);
+          const synthOdds = calcSynth(picked);
+          const hitProbSum = Math.round(picked.reduce((s, x) => s + (x.prob || 0), 0) * 10) / 10;
+          const maxEv = picked.length ? Math.max(...picked.map(x => x.ev || 0)) : 0;
+          const formation = buildRecommendedFormation(picked);
+          return { key, title, rangeLabel, badgeCls, borderCls, picked, totalInPool: pool.length, synthOdds, hitProbSum, maxEv, formation };
+        };
+
+        return {
+          hasLive,
+          ranges: [
+            makeRange(
+              "honmei", "🟦 本命レンジ", "〜19.9倍",
+              "bg-sky-950/90 text-sky-300 border border-sky-500/50",
+              "border-sky-500/40",
+              (x) => x.odds < 20.0,
+              (x) => x.probDec * Math.pow(Math.max(0.4, (x.ev || 75) / 100), 0.45)
+            ),
+            makeRange(
+              "chuana", "🟨 中穴レンジ", "20.0〜99.9倍",
+              "bg-amber-950/90 text-amber-300 border border-amber-500/50",
+              "border-amber-500/40",
+              (x) => x.odds >= 20.0 && x.odds < 100.0,
+              (x) => x.probDec * Math.pow(Math.max(0.4, (x.ev || 75) / 100), 0.85)
+            ),
+            makeRange(
+              "manshu", "🟥 万舟レンジ", "100.0倍〜",
+              "bg-rose-950/90 text-rose-300 border border-rose-500/50",
+              "border-rose-500/40",
+              (x) => x.odds >= 100.0,
+              (x) => x.probDec * Math.pow(Math.max(0.4, (x.ev || 75) / 100), 0.70)
+            )
+          ]
+        };
+      }
+
+      function copyOddsRangeBets(rangeKey) {
+        const data = window.lastOddsRangeBets;
+        const r = data?.ranges?.find(x => x.key === rangeKey);
+        if (!r || !r.picked.length) return;
+        const txt = `【${r.title} ${r.rangeLabel}｜合成${r.synthOdds}倍】\n` +
+          r.picked.map(x => `${x.combo} (${x.odds}倍 / 確率${x.prob}% / EV${x.ev}%)`).join("\n") +
+          (r.formation ? `\n📐フォーメーション: ${r.formation}` : "");
+        try {
+          if (navigator.clipboard?.writeText) navigator.clipboard.writeText(txt);
+        } catch (e) {}
+        const btn = document.getElementById(`btnCopyRange_${rangeKey}`);
+        if (btn) {
+          const orig = btn.textContent;
+          btn.textContent = "✅ コピー済";
+          setTimeout(() => { btn.textContent = orig; }, 1400);
+        }
+      }
+
+      function renderOddsRangeBets(eval120) {
+        const grid = document.getElementById("oddsRangeBetsGrid");
+        const badge = document.getElementById("oddsRangeSourceBadge");
+        if (!grid) return;
+        const res = buildOddsRangeBets(eval120);
+        window.lastOddsRangeBets = res;
+        if (badge) {
+          const liveCnt = eval120 ? eval120.filter(x => x.hasLiveOdds).length : 0;
+          badge.className = res.hasLive
+            ? "text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-500/50"
+            : "text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700";
+          badge.textContent = res.hasLive ? `💹 ライブオッズ ${liveCnt}通り基準` : "📊 推定オッズ基準（上部「最新オッズ更新」で実オッズ反映）";
+        }
+        grid.innerHTML = res.ranges.map(r => {
+          if (r.picked.length === 0) {
+            return `
+              <div class="bg-slate-950/70 border ${r.borderCls} rounded-lg p-2 space-y-1">
+                <div class="flex items-center justify-between">
+                  <span class="text-[11px] font-black px-1.5 py-0.5 rounded ${r.badgeCls}">${r.title}（${r.rangeLabel}）</span>
+                  <span class="text-[10px] text-slate-500">該当買い目なし</span>
+                </div>
+              </div>`;
+          }
+          const rowsHtml = r.picked.map((x, i) => `
+            <div class="flex items-center justify-between bg-slate-900/80 border border-slate-800/80 rounded px-2 py-1 text-[11px]">
+              <div class="flex items-center gap-1.5">
+                <span class="text-[10px] font-bold text-slate-400">${i === 0 ? "◎" : i < 3 ? "○" : "▲"}</span>
+                <span class="font-mono font-black text-white">${x.combo}</span>
+                <span class="text-[10px] text-slate-400">${x.prob}%</span>
+              </div>
+              <div class="flex items-center gap-1.5 font-mono">
+                <span class="text-amber-200 font-bold">${x.odds.toFixed(1)}倍</span>
+                <span class="text-[10px] px-1 py-0.5 rounded font-bold ${x.ev >= 105 ? "bg-amber-400 text-slate-950" : "bg-slate-800 text-slate-400"}">EV${x.ev}%</span>
+              </div>
+            </div>
+          `).join("");
+          return `
+            <div class="bg-slate-950/85 border ${r.borderCls} rounded-lg p-2.5 space-y-1.5">
+              <div class="flex flex-wrap items-center justify-between gap-1">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span class="text-[11px] font-black px-1.5 py-0.5 rounded ${r.badgeCls}">${r.title}（${r.rangeLabel}）</span>
+                  <span class="text-[10px] font-mono text-slate-300">合成 <strong class="text-white">${r.synthOdds}倍</strong> ／ 合計確率 <strong class="text-sky-300">${r.hitProbSum}%</strong></span>
+                </div>
+                <button type="button" id="btnCopyRange_${r.key}" onclick="copyOddsRangeBets('${r.key}')" class="text-[10px] bg-slate-800 hover:bg-slate-700 text-slate-200 px-2 py-0.5 rounded border border-slate-700">📋 コピー</button>
+              </div>
+              ${r.formation ? `<div class="text-[10px] font-mono text-emerald-300">📐 フォーメーション：${r.formation}</div>` : ""}
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-1">${rowsHtml}</div>
+            </div>
+          `;
+        }).join("");
+      }
+
       const BetEngineV3 = {
         selectBetsAndJudgeKen(evaluated120, patternMode, ticketCount, simV3) {
           const poolA = evaluated120.filter(x => x.pattern === "A");
@@ -5833,6 +5995,7 @@ const UIManager = {
             }
           }
           const eval120 = OddsEngineV3.evaluateAll120(window.lastSimV3.trifectaProbs, liveOddsMap, inObj.boatId, elimSet);
+          renderOddsRangeBets(eval120);
           betJudgeV3 = BetEngineV3.selectBetsAndJudgeKen(eval120, patternMode, ticketCount, window.lastSimV3);
           selectedBets = betJudgeV3.selected;
         } else {
