@@ -6214,242 +6214,234 @@ const UIManager = {
         const aCombos = groupA.map(x => `${x.b.combo} (${x.b.runners} / 確率${Number(x.b.prob).toFixed(1)}%)`).join("\n  ・");
         const bCombos = groupB.map(x => `${x.b.combo} (${x.b.runners} / 確率${Number(x.b.prob).toFixed(1)}%)`).join("\n  ・");
         const manualLine = manualNotes.length > 0 ? `・手動指定戦法: ${manualNotes.join(" / ")}` : `・1M攻め手判定: 差し勢[${sashiNames}] ／ 展開待ち勢[${waitNames}]`;
-        const g1ReportLine = g1Active
-          ? `・成績適用基準: 🏆${raceGrade}限定モード（一般戦実績を除外しG1以上の勝率・コース実績・STのみ適用）`
-          : `・成績適用基準: ${raceGrade === "ippan" ? "一般戦/G3" : raceGrade} 通算＋節間ブレンド基準`;
+        const g1ReportLine = g1Active ? `🏆${raceGrade}限定データ適用` : "";
 
         const pubConf = window.lastSimV3?.confidence || { rank: "B", score: 50, stars: "★★★☆☆", targetBoatId: inObj.boatId, targetScenarioLabel: "イン逃げ", topCombos: [], recommendedFormation: "" };
-        const pubScenarios = (window.lastSimV3?.scenarioRanking || []).slice(0, 3);
+        const pubScenarios = (window.lastSimV3?.scenarioRanking || []).slice(0, 2);
         const pubMarks = getUserMarks();
-        const markSymMap = { honmei: "◎", taikou: "○", tana: "▲", renka: "△", elim: "×(消し)", absent: "🚫欠場" };
+        const markSymMap = { honmei: "◎", taikou: "○", tana: "▲", renka: "△", elim: "×", absent: "欠" };
         const markSummaryParts = [];
         for (let mb = 1; mb <= 6; mb++) {
           const mv = pubMarks.marks[mb];
           if (mv && markSymMap[mv]) {
-            const bName = (boatsData[mb]?.name || `${mb}号艇`).split(" ")[0];
+            const bName = (boatsData[mb]?.name || `${mb}`).split(" ")[0];
             markSummaryParts.push(`${markSymMap[mv]}${mb}${bName}`);
           }
         }
-        const markSummaryLine = markSummaryParts.length > 0 ? `・予想印: ${markSummaryParts.join(" / ")}` : "";
+        const markLine = markSummaryParts.length > 0 ? `印：${markSummaryParts.join(" ")}` : "";
 
         const mainFormStr = pubConf.recommendedFormation || buildRecommendedFormation(bets.map(x => x.combo));
-        const formA = buildRecommendedFormation(groupA.map(x => x.b.combo));
-        const formB = buildRecommendedFormation(groupB.map(x => x.b.combo));
-        const gradeDisp = raceGrade === "ippan" ? "一般/G3" : raceGrade;
+        const gradeDisp = raceGrade === "ippan" ? "一般" : raceGrade;
         const condFlags = [
-          document.getElementById("stabilizerPlate")?.checked ? "🛟安定板" : "",
-          document.getElementById("shortenedLaps")?.checked ? "⏩2周戦" : "",
-          pubMarks.absent.size > 0 ? `🚫欠場:${[...pubMarks.absent].map(b => b + "号艇").join(",")}` : ""
-        ].filter(Boolean).join(" ／ ");
+          document.getElementById("stabilizerPlate")?.checked ? "安定板" : "",
+          document.getElementById("shortenedLaps")?.checked ? "2周戦" : "",
+          pubMarks.absent.size > 0 ? `欠場:${[...pubMarks.absent].join(",")}` : ""
+        ].filter(Boolean).join("・");
 
-        // オッズ3レンジ要約（本命 / 中穴 / 万舟）
+        const shortName = (obj) => (obj?.b?.name || `${obj?.boatId || ""}`).split(" ")[0];
+        const topAxis = topUnifiedWinner || inObj;
+
+        // 1マーク展開の分かりやすい自然文ジェネレーター（note用・X用）
+        const activeArr = arr.filter(x => !x.isAbsent && !pubMarks.absent.has(x.boatId));
+        const fastestStObj = [...activeArr].sort((a, b) => (a.expectedSt || 0.15) - (b.expectedSt || 0.15))[0] || inObj;
+        const slowestInObj = [inObj, c2Obj].filter(x => x && !x.isAbsent).sort((a, b) => (b.expectedSt || 0.15) - (a.expectedSt || 0.15))[0];
+        const fmtSt = (v) => `.${Math.round((v || 0.15) * 100).toString().padStart(2, "0")}`;
+
+        // スリット描写
+        let slitSentence = "";
+        const stSpread = Math.abs((fastestStObj.expectedSt || 0.15) - (inObj.expectedSt || 0.15));
+        if (fastestStObj.boatId === inObj.boatId && stSpread >= 0.015) {
+          slitSentence = `スリットは1号艇・${shortName(inObj)}(${fmtSt(inObj.expectedSt)})が踏み込み、内から主導権を握る隊形。`;
+        } else if (fastestStObj.boatId !== inObj.boatId && stSpread >= 0.015) {
+          slitSentence = `スリットは${fastestStObj.courseNo}C${fastestStObj.boatId}号艇・${shortName(fastestStObj)}(${fmtSt(fastestStObj.expectedSt)})が覗き、内枠へプレッシャーをかける隊形。`;
+        } else {
+          slitSentence = `スリットは横一線に近く、${kadoCourse}Cカドの${kadoObj.boatId}号艇・${shortName(kadoObj)}の出方がカギ。`;
+        }
+
+        // 気象・壁のニュアンス
+        const wallStrong = (c2Obj?.b?.nigashi || 50) >= 52 && !c2Obj.isAbsent;
+        const wallPhrase = wallStrong
+          ? `${c2Obj.boatId}号艇がしっかり壁になり`
+          : `${c2Obj.boatId}号艇の壁がやや甘く`;
+        const windHint = (windLabel && windLabel.includes("向かい") && wave >= 3)
+          ? "向かい風と波でインが流れやすく、"
+          : (windLabel && windLabel.includes("追い") && wave >= 3)
+            ? "追い風で1マークの差しが効きやすく、"
+            : "";
+
+        // 攻め艇の戦法表現
+        const atkRole = (nonIn1.roleText || "").includes("まくり差し")
+          ? "まくり差し"
+          : (nonIn1.roleText || "").includes("差し")
+            ? "差し"
+            : "まくり";
+
+        // 1M展開ストーリー（note用：3文で情景が浮かぶ）
+        let m1StoryFull = "";
+        let m1StoryShort = "";
+        if (kimariteStats.inEscapePct >= 58) {
+          m1StoryFull = [
+            slitSentence,
+            `${wallPhrase}、1号艇・${shortName(inObj)}が落ち着いて1マークを先マイすればイン逃げが本線。追走は${inP1.boatId}号艇・${shortName(inP1)}と${inP2.boatId}号艇・${shortName(inP2)}が中心。`,
+            `逆転があるなら${windHint}${nonIn1.courseNo}C${nonIn1.boatId}号艇・${shortName(nonIn1)}の${atkRole}から、空いた懐を${nf1.boatId}・${nf2.boatId}号艇が突く形。`
+          ].join("\n");
+          m1StoryShort = `1号艇が${c2Obj.boatId}号艇を壁に先マイすれば逃げ濃厚。${nonIn1.boatId}号艇の${atkRole}が決まれば${nf1.boatId}・${nf2.boatId}号艇浮上まで。`;
+        } else if (kimariteStats.inEscapePct >= 42) {
+          m1StoryFull = [
+            slitSentence,
+            `${windHint}${wallPhrase}、1号艇・${shortName(inObj)}の先マイに対して${nonIn1.courseNo}C${nonIn1.boatId}号艇・${shortName(nonIn1)}が${atkRole}で迫る五分の攻防。`,
+            `逃げ切れば${inP1.boatId}・${inP2.boatId}号艇が相手、攻めが決まれば展開を突く${nf1.boatId}・${nf2.boatId}号艇まで連動する流れ。`
+          ].join("\n");
+          m1StoryShort = `1号艇の先マイに${nonIn1.boatId}号艇が${atkRole}で迫る攻防。逃げなら${inP1.boatId}・${inP2.boatId}、攻め決まれば${nf1.boatId}・${nf2.boatId}連動。`;
+        } else {
+          m1StoryFull = [
+            slitSentence,
+            `${windHint}${nonIn1.courseNo}C${nonIn1.boatId}号艇・${shortName(nonIn1)}が一気に${atkRole}を仕掛け、1号艇・${shortName(inObj)}が引き波に飲まれる波乱シナリオが有力。`,
+            `攻めに乗って${nf1.boatId}号艇・${shortName(nf1)}と${nf2.boatId}号艇・${shortName(nf2)}が連動し、イン残しは${inObj.boatId}-${inP1.boatId}の抑えまで。`
+          ].join("\n");
+          m1StoryShort = `${nonIn1.boatId}号艇の${atkRole}から波乱気配。展開を突く${nf1.boatId}・${nf2.boatId}号艇の連動が本線、1号艇残しは抑え。`;
+        }
+
+        // オッズ3レンジ（1行でスッキリ）
         const rData = window.lastOddsRangeBets;
-        const rangeLines = [];
         const rangeShortLines = [];
         if (rData && Array.isArray(rData.ranges)) {
           rData.ranges.forEach(r => {
             if (r.picked && r.picked.length > 0) {
-              const picksStr = r.picked.map(x => `${x.combo}(${x.odds}倍)`).join("・");
-              rangeLines.push(`${r.title} ${r.rangeLabel}｜合成${r.synthOdds}倍｜📐${r.formation || ""}\n  ・${picksStr}`);
-              rangeShortLines.push(`${r.title}: ${r.formation || r.picked.slice(0, 3).map(x => x.combo).join("/")} (合成${r.synthOdds}倍)`);
+              const fStr = r.formation || r.picked.slice(0, 3).map(x => x.combo).join("/");
+              rangeShortLines.push(`${r.title}：${fStr}（合成${r.synthOdds}倍）`);
             }
           });
         }
 
-        // トーン別フレーズ辞書
+        // トーン別（シンプル＆短文）
         const tone = document.getElementById("reportToneSelect")?.value || "student";
         const toneDict = {
           student: {
-            header: `🎓 ぼーとだいがくせい｜${venue.name} ${raceNo}R 【${gradeDisp}】自作シミュレーター徹底解析`,
-            xHook: `🎓【ぼーとだいがくせいの展開研究室】${venue.name}${raceNo}R (${gradeDisp})`,
-            xCta: `2パターン展開結論＆厳選${bets.length}点はnoteで公開中👇`,
-            xFreeHead: `🎓 ${venue.name}${raceNo}R 展開シミュ結論【自信度${pubConf.rank}】`,
-            closingHead: `⏰【締切直前チェック】${venue.name}${raceNo}R`,
-            disclaimer: `※直前オッズでEV(期待値)105%以上の目を厚めに推奨。舟券の購入は自己責任でお楽しみください。`,
+            head: `🎓 ${venue.name}${raceNo}R【自信度${pubConf.rank}】`,
+            cta: `厳選${bets.length}点＆フォーメーションはnote👇`,
+            closing: `⏰ ${venue.name}${raceNo}R 締切直前`,
           },
           hype: {
-            header: `🔥 勝負レース解析｜${venue.name} ${raceNo}R 【${gradeDisp}】ぼーとだいがくせい`,
-            xHook: `🔥【自信度${pubConf.rank}｜${venue.name}${raceNo}R】展開がハッキリ見えた！`,
-            xCta: `勝負フォーメーション＆厳選${bets.length}点はこちら👇`,
-            xFreeHead: `🔥 ${venue.name}${raceNo}R 勝負の${bets.length}点公開！【自信度${pubConf.rank}】`,
-            closingHead: `🚨【締切5分前・妙味速報】${venue.name}${raceNo}R`,
-            disclaimer: `※オッズ変動を見てEV105%超を厚張り推奨！乗るかは自己責任で熱く楽しみましょう🔥`,
+            head: `🔥 ${venue.name}${raceNo}R 勝負！【自信度${pubConf.rank}】`,
+            cta: `勝負の${bets.length}点はこちら👇`,
+            closing: `🚨 ${venue.name}${raceNo}R 締切5分前`,
           },
           analyst: {
-            header: `🔬 定量展開レポート｜${venue.name} ${raceNo}R 【${gradeDisp}】Phase 3 Pro`,
-            xHook: `🔬【定量解析】${venue.name}${raceNo}R (${gradeDisp}) 自信度${pubConf.rank}(${pubConf.score}pt)`,
-            xCta: `120通り確率分布・期待値解析・推奨${bets.length}点はnoteへ👇`,
-            xFreeHead: `🔬 ${venue.name}${raceNo}R 定量予測【自信度${pubConf.rank}/${pubConf.score}pt】`,
-            closingHead: `📊【直前EV速報】${venue.name}${raceNo}R`,
-            disclaimer: `※本予測は103,857R実測Prior＋ベイズ縮小モデルに基づく期待値試算です。購入は自己責任でお願いします。`,
+            head: `🔬 ${venue.name}${raceNo}R（自信度${pubConf.rank}/${pubConf.score}pt）`,
+            cta: `確率・EV解析＆${bets.length}点はnote👇`,
+            closing: `📊 ${venue.name}${raceNo}R 直前EV速報`,
           }
         }[tone] || {};
 
-        // 自動ハッシュタグ生成
-        const topAxisName = (topUnifiedWinner?.b?.name || "").replace(/\s+/g, "");
-        const honmeiName = pubMarks.honmei.length ? (boatsData[pubMarks.honmei[0]]?.name || "").replace(/\s+/g, "") : "";
-        const tagSet = new Set([
-          "#ぼーとだいがくせい",
-          "#ボートレース",
-          "#競艇予想",
-          `#${venue.name}競艇`,
-          `#${venue.name}${raceNo}R`
-        ]);
+        // 自動ハッシュタグ（最小限＋コピー用）
+        const tagSet = new Set(["#ボートレース", `#${venue.name}競艇`, "#競艇予想", "#ぼーとだいがくせい"]);
         if (raceGrade !== "ippan") tagSet.add(`#${raceGrade}`);
-        if (topAxisName && topAxisName.length <= 8) tagSet.add(`#${topAxisName}`);
-        if (honmeiName && honmeiName.length <= 8) tagSet.add(`#${honmeiName}`);
         const autoHashtags = Array.from(tagSet).join(" ");
-        const compactTags = `#ぼーとだいがくせい #ボートレース #${venue.name}競艇`;
+        const compactTags = `#ボートレース #${venue.name}競艇`;
 
-        // note タイトル案3選
+        // note タイトル案3選（簡潔・キャッチー）
         const topScLabel = pubScenarios[0]?.label || pubConf.targetScenarioLabel || "イン逃げ";
-        const isHighWave = kimariteStats.nonInPct >= 45;
         const noteTitles = [
-          {
-            badge: "👑 王道データ系",
-            text: `【自信度${pubConf.rank}】${venue.name}${raceNo}R（${gradeDisp}）展開シミュ徹底解析｜${topAxisName || (inObj.boatId + "号艇")}中心の厳選${bets.length}点`
-          },
-          {
-            badge: "⚡ 展開フック系",
-            text: `${venue.name}${raceNo}R｜${isHighWave ? "波乱気配！" : "1M決着の鍵は？"}「${topScLabel}」から導く推奨フォーメーション＆${bets.length}点`
-          },
-          {
-            badge: "💎 オッズ妙味系",
-            text: `【${venue.name}${raceNo}R】本命〜万舟3レンジ完全網羅！展示1番時計${exBest.boatId}号艇＆期待値重視の勝負買い目`
-          }
+          { badge: "👑 王道", text: `【自信度${pubConf.rank}】${venue.name}${raceNo}R｜${topAxis.boatId}号艇${shortName(topAxis)}中心の厳選${bets.length}点` },
+          { badge: "⚡ 展開", text: `${venue.name}${raceNo}R｜「${topScLabel}」から絞る推奨フォーメーション${bets.length}点` },
+          { badge: "💎 穴・レンジ", text: `${venue.name}${raceNo}R｜本命〜万舟3レンジ別フォーメーション予想` }
         ];
 
-        const scenarioSummaryLines = pubScenarios.length
-          ? pubScenarios.map((s, idx) => `  ${idx + 1}位: ${s.label} (${Math.round((s.prob || 0) * 100)}%)`).join("\n")
-          : `  1位: イン逃げ (${kimariteStats.inEscapePct}%) / 非イン (${kimariteStats.nonInPct}%)`;
-
+        // 1. note無料パート（要点だけスッキリ）
         const freePartText = [
-          `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`,
-          toneDict.header,
-          `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`,
-          `■ 1. 水面・気象環境 ＆ 予想自信度`,
-          `・水面特性: ${venue.name}（${venue.desc}）`,
-          `・気象条件: ${windLabel} ／ 波高${wave}cm ／ ${tideLabel}${condFlags ? " ／ " + condFlags : ""}`,
-          `・予想自信度: ランク${pubConf.rank}（${pubConf.score}点 ${pubConf.stars}）｜自信対象: ${pubConf.targetBoatId}号艇の${pubConf.targetScenarioLabel}`,
-          g1ReportLine,
-          markSummaryLine,
+          `${toneDict.head}（${gradeDisp}）`,
+          `・水面：${windLabel}／波${wave}cm${condFlags ? "（" + condFlags + "）" : ""}`,
+          `・進入：${arr.map(x => x.boatId).join("-")}（${kadoCourse}Cカド）`,
+          `・展示1番：${exBest.boatId}号艇 ${shortName(exBest)}(${exBest.b.exTime.toFixed(2)}) ／ 機力1位：${motorBest.boatId}号艇(${motorBest.b.motorBi.toFixed(1)}%)`,
+          `・展開：イン逃げ${kimariteStats.inEscapePct}% vs 非イン${kimariteStats.nonInPct}%`,
+          markLine ? `・${markLine}` : "",
+          g1ReportLine ? `・${g1ReportLine}` : "",
           ``,
-          `■ 2. 進入隊形・コース別攻め成功率 ＆ 直前展示ピックアップ`,
-          `・想定進入: [${arr.map(x => x.boatId).join("-")}] （${kadoCourse}コース${kadoObj.boatId}号艇・${kadoObj.b.name}がカド / イン:${deepLabel}）`,
-          `・1コース(${inObj.boatId}号艇 ${inObj.b.name}): 逃げ成功率 ${inObj.effMakuriRate.toFixed(1)}%`,
-          `・2コース(${c2Obj.boatId}号艇 ${c2Obj.b.name}): 差し成功率 ${c2Obj.effSashiRate.toFixed(1)}% ／ まくり成功率 ${c2Obj.effMakuriRate.toFixed(1)}%`,
-          `・3コース(${c3Obj.boatId}号艇 ${c3Obj.b.name}): まくり率 ${c3Obj.effMakuriRate.toFixed(1)}% ／ まくり差し率 ${c3Obj.effMsRate.toFixed(1)}%`,
-          `・4コース(${c4Obj.boatId}号艇 ${c4Obj.b.name}): まくり率 ${c4Obj.effMakuriRate.toFixed(1)}% ／ まくり差し率 ${c4Obj.effMsRate.toFixed(1)}%`,
-          `・展示一番時計: ${exBest.boatId}号艇 ${exBest.b.name} (${exBest.b.exTime.toFixed(2)}秒)`,
-          `・モーター2連率トップ: ${motorBest.boatId}号艇 ${motorBest.b.name} (${motorBest.b.motorBi.toFixed(1)}%)`,
-          `・決まり手予測バランス: イン逃げ ${kimariteStats.inEscapePct}% vs イン逃げ以外 ${kimariteStats.nonInPct}%`,
-          `・上位展開シナリオ:\n${scenarioSummaryLines}`,
-          manualLine,
-          ``,
-          `▼ ここから先の有料パートでは、`,
-          `①【パターンA：イン逃げ本線】の2・3着スジ連動結論`,
-          `②【パターンB：イン逃げ以外（逆転・高配当）】の1マーク差し・展開待ち浮上ルート`,
-          `③ 期待値(EV)と確率に基づく【厳選3連単${bets.length}点 ＆ 推奨フォーメーション】`,
-          `④【本命・中穴・万舟】オッズ3レンジ別の狙い目フォーメーションを公開します！`
-        ].filter(x => x !== "").join("\n");
+          `▼ 有料エリア：1M展開ストーリー・推奨フォーメーション・厳選${bets.length}点・3レンジ買い目`
+        ].filter(Boolean).join("\n");
 
+        // 2. note有料パート（分かりやすい1M展開ストーリー＋買い目）
+        const conciseBets = bets.map(x => `・${x.combo}（${Number(x.prob).toFixed(1)}%${liveOddsMap[x.combo] ? "／" + liveOddsMap[x.combo].toFixed(1) + "倍" : ""}）`).join("\n");
         const paidPartText = [
-          `■ 3. 1マークの攻防（2パターン展開シナリオ結論）`,
-          `🟦【パターンA：イン逃げ本線シナリオ（推定成立率 ${kimariteStats.inEscapePct}%）】`,
-          `1コース${inObj.boatId}号艇（${inObj.b.name}・想定ST .${Math.round(inObj.expectedSt * 100).toString().padStart(2, "0")}）が壁役2コース${c2Obj.boatId}号艇（逃がし率${c2Obj.b.nigashi.toFixed(1)}%）を盾に1Mを先マイ。`,
-          `追走軸は${inP1.roleText}の${inP1.boatId}号艇（${inP1.b.name}）と${inP2.roleText}の${inP2.boatId}号艇（${inP2.b.name}）。3着には展開待ちから最内を突く${inP3.boatId}号艇（${inP3.b.name}）まで押さえるスジ構成。`,
+          `■ 1マークの展開イメージ`,
+          m1StoryFull,
           ``,
-          `🟥【パターンB：イン逃げ以外・逆転波乱シナリオ（推定成立率 ${kimariteStats.nonInPct}%）】`,
-          `1コースが風・波やダッシュ勢のプレッシャーで流れた場合、逆転筆頭は${nonIn1.courseNo}コース${nonIn1.boatId}号艇（${nonIn1.b.name} / ${nonIn1.roleText}）、対抗は${nonIn2.courseNo}コース${nonIn2.boatId}号艇（${nonIn2.b.name} / ${nonIn2.roleText}）。`,
-          `1Mの攻めで生じる引き波の懐を「差し」「展開待ち」で突く${nf1.boatId}号艇（${nf1.b.name}）・${nf2.boatId}号艇（${nf2.b.name}）の連動舟券で高配当を狙い撃ちます。`,
+          `■ 厳選買い目（${bets.length}点）`,
+          `📐 推奨フォーメーション：${mainFormStr}`,
+          conciseBets,
+          rangeShortLines.length ? `\n■ オッズ3レンジ別\n${rangeShortLines.join("\n")}` : "",
           ``,
-          `🎯 4. 推奨3連単買い目（計${bets.length}点）`,
-          `📐 総合おすすめフォーメーション: ${mainFormStr}`,
-          `【🟦 パターンA：イン逃げ推奨目（${groupA.length}点）${formA ? "／ " + formA : ""}】`,
-          `  ・${aCombos || "なし（非イン特化選択中）"}`,
-          `【🟥 パターンB：イン逃げ以外（逆転・穴）推奨目（${groupB.length}点）${formB ? "／ " + formB : ""}】`,
-          `  ・${bCombos || "なし（イン逃げ特化選択中）"}`,
-          rangeLines.length ? `\n💎 5. オッズ3レンジ別 推奨買い目（本命・中穴・万舟）\n${rangeLines.join("\n")}` : "",
-          ``,
-          toneDict.disclaimer,
-          `🎓 ぼーとだいがくせい｜X: https://x.com/Boatrace__daisu ｜ note: https://note.com/boatrace__daisu`,
-          `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`
+          `※舟券購入は自己責任でお願いします。`,
+          `X: @Boatrace__daisu ｜ note.com/boatrace__daisu`
         ].filter(x => x !== "").join("\n");
 
-        // X 140字収め：note誘導ポスト
+        // 3. X note誘導（1Mの展開1文入り・140字以内）
         const xPromoText = [
-          `${toneDict.xHook}`,
-          `自信度【${pubConf.rank}】${pubConf.stars}｜逃げ${kimariteStats.inEscapePct}% vs 非イン${kimariteStats.nonInPct}%`,
-          `✅ 展示1番時計: ${exBest.boatId}号艇 ${exBest.b.name.split(" ")[0]}(${exBest.b.exTime.toFixed(2)})`,
-          `✅ 注目: ${topScLabel}${condFlags ? " / " + condFlags : ""}`,
+          toneDict.head,
+          m1StoryShort,
           ``,
-          toneDict.xCta,
+          toneDict.cta,
           `https://note.com/boatrace__daisu`,
           compactTags
         ].join("\n");
 
-        // X 140字収め：無料先出し・買い目公開ポスト
+        // 4. X 無料先出し・買い目公開（1M展開＋フォーメーション＋買い目・140字以内）
         const shortCombos = bets.slice(0, 6).map(x => x.combo).join(" / ");
         const xFreeText = [
-          toneDict.xFreeHead,
-          `軸:${topUnifiedWinner.boatId}号艇(${topUnifiedWinner.b.name.split(" ")[0]})｜逃げ${kimariteStats.inEscapePct}%`,
+          toneDict.head,
+          m1StoryShort,
           `📐 ${mainFormStr}`,
-          `🎯 ${shortCombos}`,
-          `${markSummaryParts.length ? markSummaryParts.slice(0, 4).join(" ") + "\n" : ""}${compactTags}`
+          `🎯 ${shortCombos}${bets.length > 6 ? ` 他${bets.length - 6}点` : ""}`,
+          compactTags
         ].join("\n");
 
-        // X 3連ツリー（1/3・2/3・3/3）
+        // 5. X 3連ツリー（各ポスト140字以内・2/3に分かりやすい1M展開ストーリー）
         const thread1 = [
-          `🧵(1/3) ${toneDict.xHook}`,
-          `自信度【${pubConf.rank}/${pubConf.score}点】${pubConf.stars}`,
-          `🌊 ${windLabel}・波${wave}cm${condFlags ? " / " + condFlags : ""}`,
-          `⏱️ 展示1番時計: ${exBest.boatId}号艇 ${exBest.b.name.split(" ")[0]}(${exBest.b.exTime.toFixed(2)})`,
-          `🔧 モーターTop: ${motorBest.boatId}号艇(${motorBest.b.motorBi.toFixed(1)}%)`,
-          `👇展開と買い目はリプへ`
+          `(1/3) ${toneDict.head}`,
+          `水面：${windLabel}・波${wave}cm${condFlags ? "（" + condFlags + "）" : ""}`,
+          `展示1番：${exBest.boatId}号艇 ${shortName(exBest)}(${exBest.b.exTime.toFixed(2)})`,
+          `逃げ${kimariteStats.inEscapePct}% vs 非イン${kimariteStats.nonInPct}%`,
+          `👇1M展開と買い目`
         ].join("\n");
 
         const thread2 = [
-          `🧵(2/3) 1M展開シナリオ解析`,
-          `📊 イン逃げ${kimariteStats.inEscapePct}% vs 非イン${kimariteStats.nonInPct}%`,
-          `🟦 本線: 1C${inObj.boatId}号艇(${inObj.b.name.split(" ")[0]})先マイ→${inP1.boatId}・${inP2.boatId}追走`,
-          `🟥 逆転: ${nonIn1.courseNo}C${nonIn1.boatId}号艇(${nonIn1.b.name.split(" ")[0]})攻め→${nf1.boatId}・${nf2.boatId}連動`,
-          `👇厳選${bets.length}点＆フォーメーションへ`
+          `(2/3) 1マークの展開`,
+          m1StoryFull,
+          `👇厳選${bets.length}点`
         ].join("\n");
 
         const thread3 = [
-          `🧵(3/3) 結論＆推奨買い目（計${bets.length}点）`,
+          `(3/3) 結論（${bets.length}点）`,
           `📐 ${mainFormStr}`,
-          `🎯 ${bets.slice(0, 6).map(x => x.combo).join(" / ")}${bets.length > 6 ? ` 他${bets.length - 6}点` : ""}`,
-          `詳細解説＆3レンジ買い目はnote👇`,
+          `🎯 ${shortCombos}${bets.length > 6 ? ` 他${bets.length - 6}点` : ""}`,
           `https://note.com/boatrace__daisu`,
           compactTags
         ].join("\n");
 
-        const xThreadCombined = `${thread1}\n\n──────────\n\n${thread2}\n\n──────────\n\n${thread3}`;
+        const xThreadCombined = `${thread1}\n\n---\n\n${thread2}\n\n---\n\n${thread3}`;
 
-        // X オッズ3レンジ別フォーメーション投稿
+        // 6. X オッズ3レンジ別（140字以内）
         const xRangeText = [
-          `💎【${venue.name}${raceNo}R オッズ3レンジ別フォーメーション】`,
-          `自信度${pubConf.rank}｜逃げ${kimariteStats.inEscapePct}% vs 非イン${kimariteStats.nonInPct}%`,
-          ...(rangeShortLines.length ? rangeShortLines : [`📐 総合: ${mainFormStr}`]),
-          `https://note.com/boatrace__daisu`,
+          `💎 ${venue.name}${raceNo}R｜3レンジ推奨`,
+          ...(rangeShortLines.length ? rangeShortLines : [`📐 ${mainFormStr}`]),
           compactTags
         ].join("\n");
 
-        // X 締切直前・高EV追いリプ速報
+        // 7. X 締切直前・追いリプ（140字以内）
         const bestEv = pubConf.bestEvItem;
         const xClosingText = [
-          `${toneDict.closingHead}`,
+          toneDict.closing,
           bestEv
-            ? `🔥 高EV妙味目: 【${bestEv.combo}】（確率${bestEv.pPct}% / EV${bestEv.ev}%）`
-            : `🔥 本命最有力: 【${bets[0]?.combo || "1-2-3"}】（確率${Number(bets[0]?.prob || 0).toFixed(1)}%）`,
-          `⏱️ 展示1番時計: ${exBest.boatId}号艇(${exBest.b.exTime.toFixed(2)})｜📐 ${mainFormStr}`,
-          `締切直前のオッズ確認をお忘れなく！`,
+            ? `🔥 妙味目：${bestEv.combo}（EV${bestEv.ev}%）`
+            : `🔥 本命：${bets[0]?.combo || "1-2-3"}（${Number(bets[0]?.prob || 0).toFixed(1)}%）`,
+          `📐 ${mainFormStr}`,
+          `展示1番：${exBest.boatId}号艇(${exBest.b.exTime.toFixed(2)})`,
           compactTags
         ].join("\n");
 
-        const fullPaywallText = `${freePartText}\n\n--- 🔒 ここから先は有料エリア（noteの有料ラインをここに設定） ---\n\n${paidPartText}`;
-        const fullCombinedText = `${freePartText.split("▼ ここから先の有料パートでは")[0].trim()}\n\n${paidPartText}`;
+        const fullPaywallText = `${freePartText}\n\n--- 🔒 ここから有料エリア ---\n\n${paidPartText}`;
+        const fullCombinedText = `${freePartText.split("▼ 有料エリア")[0].trim()}\n\n${paidPartText}`;
 
         latestReportParts = {
           free: freePartText,
