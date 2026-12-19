@@ -1445,14 +1445,26 @@ ULTIMATE_HTML_TEMPLATE = r"""<!doctype html>
               <div id="slitLanes" class="hidden"></div>
             </div>
 
-            <!-- 画像②：1マーク（第1ターンマーク）旋回・展開軌道キャンバス -->
-            <div class="space-y-1 pt-1 border-t border-slate-800">
-              <div class="flex items-center justify-between text-[11px]">
-                <span class="font-bold text-amber-300">② 1マーク（第1ターンマーク）攻防・旋回ルート展開図</span>
-                <span class="text-[10px] text-slate-400">実線矢印＝先マイ・まくり・差し・展開待ち軌道 ／ 白波＝引き波ゾーン</span>
+            <!-- 画像②：1マーク（第1ターンマーク）旋回・展開軌道キャンバス PRO -->
+            <div class="space-y-1.5 pt-1.5 border-t border-slate-800">
+              <div class="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+                <div>
+                  <span class="font-black text-amber-300">② 1マーク（第1ターンマーク）攻防・旋回展開図 PRO</span>
+                  <span class="text-[10px] text-slate-400 ml-1.5">矢印＝旋回軌道 ／ 白波＝引き波ゾーン ／ 右上＝風向きコンパス</span>
+                </div>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <select id="firstMarkViewMode" onchange="runSimulation()" class="text-[10px] font-bold text-amber-200 bg-slate-900 border border-amber-500/50 rounded px-1.5 py-0.5">
+                    <option value="auto" selected>🏆 最有力シナリオ自動</option>
+                    <option value="in_escape">🟦 パターンA：イン逃げ本線図</option>
+                    <option value="upset">🟥 パターンB：逆転・波乱展開図</option>
+                  </select>
+                  <button onclick="downloadFirstMarkImage()" class="bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-500/40 font-bold px-2 py-0.5 rounded text-[10px]">
+                    💾 1M保存
+                  </button>
+                </div>
               </div>
               <div class="bg-slate-950 border border-slate-800 rounded-lg p-1 overflow-x-auto">
-                <canvas id="firstMarkCanvas" width="900" height="560" class="w-full h-auto rounded"></canvas>
+                <canvas id="firstMarkCanvas" width="960" height="680" class="w-full h-auto rounded"></canvas>
               </div>
             </div>
 
@@ -4052,96 +4064,276 @@ const UIManager = {
         ctx.restore();
       }
 
+      function downloadFirstMarkImage() {
+        const canvas = document.getElementById("firstMarkCanvas");
+        if (!canvas) return;
+        const a = document.createElement("a");
+        const vCode = document.getElementById("venueSelect")?.value || "04";
+        const rno = document.getElementById("raceNoSelect")?.value || "12";
+        const mode = document.getElementById("firstMarkViewMode")?.value || "auto";
+        a.href = canvas.toDataURL("image/png");
+        a.download = `boatrace_${vCode}_${rno}R_1mark_${mode}.png`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        showImageToast("💾 1マーク展開図(PNG)を保存しました！");
+      }
+
       function drawFirstMarkCanvas(courseEval, kadoCourse, venue, raceNo, raceGrade, windDir, windSpeed, kimariteStats) {
         const canvas = document.getElementById("firstMarkCanvas");
         if (!canvas) return;
-        const W = 920, H = 640;
-        if (canvas.width !== W * 2 || canvas.height !== H * 2) { canvas.width = W * 2; canvas.height = H * 2; }
+        const W = 960, H = 680;
+        if (canvas.width !== W * 2 || canvas.height !== H * 2) {
+          canvas.width = W * 2;
+          canvas.height = H * 2;
+        }
         const ctx = canvas.getContext("2d");
-        ctx.save(); ctx.scale(2, 2);
+        ctx.save();
+        ctx.scale(2, 2);
 
-        ctx.fillStyle = "#18d4f2"; ctx.fillRect(0, 0, W, H);
-        ctx.fillStyle = "#0f172a"; ctx.fillRect(0, 0, W, 38);
-        ctx.fillStyle = "#ffffff"; ctx.font = "bold 15px sans-serif"; ctx.textAlign = "left";
-        const gStr = raceGrade === "ippan" ? "一般" : raceGrade;
-        ctx.fillText(`🌀 ${venue.name} ${raceNo}R (${gStr}) 1マーク（6艇）旋回展開シミュレーション`, 14, 24);
-        ctx.fillStyle = "#fbbf24"; ctx.font = "bold 13px sans-serif"; ctx.textAlign = "right";
-        ctx.fillText(`🟦イン逃げ ${kimariteStats.inEscapePct}% ／ 🟥非イン逆転 ${kimariteStats.nonInPct}%`, W - 14, 24);
+        const viewMode = document.getElementById("firstMarkViewMode")?.value || "auto";
+        const inPct = Number(kimariteStats?.inEscapePct ?? 50);
+        const nonInPct = Number(kimariteStats?.nonInPct ?? (100 - inPct));
+        const isUpsetVisual = (viewMode === "upset") || (viewMode === "auto" && inPct < 48);
+        const modeBadgeText = viewMode === "in_escape"
+          ? "🟦 イン逃げ本線図"
+          : viewMode === "upset"
+            ? "🟥 逆転・波乱展開図"
+            : (isUpsetVisual ? "🏆 最有力：波乱展開" : "🏆 最有力：イン逃げ本線");
+        const modeBadgeColor = isUpsetVisual ? "#f43f5e" : "#38bdf8";
 
-        const buoyX = 390, buoyY = 305;
-        ctx.fillStyle = "#ffffff"; ctx.strokeStyle = "#dc2626"; ctx.lineWidth = 3.5;
-        ctx.fillRect(42, buoyY - 18, 314, 36); ctx.strokeRect(42, buoyY - 18, 314, 36);
-        ctx.fillStyle = "#1e3a8a"; ctx.font = "bold 14px sans-serif"; ctx.textAlign = "center";
-        ctx.fillText("🎓 ぼーとだいがくせい  @Boatrace__daisu", 199, buoyY + 5);
+        const userMarksObj = typeof getUserMarks === "function" ? getUserMarks() : { marks: {}, absent: new Set() };
+        const absentSet = userMarksObj.absent || new Set();
+        const markSym = { honmei: "◎", taikou: "○", tana: "▲", renka: "△", elim: "×", absent: "欠" };
 
-        const br = 22;
-        ctx.save(); ctx.translate(buoyX, buoyY);
-        ctx.fillStyle = "#ffffff"; ctx.beginPath(); ctx.arc(0, 0, br, 0, Math.PI * 2); ctx.fill();
+        const waveVal = Number(document.getElementById("waveInput")?.value || 2);
+        const stabOn = !!document.getElementById("stabilizerPlate")?.checked;
+        const shortOn = !!document.getElementById("shortenedLaps")?.checked;
+        const conf = window.lastSimV3?.confidence || { rank: "B", score: 50, recommendedFormation: "" };
+
+        // ヘルパー：角丸四角
+        const fillRoundRect = (x, y, w, h, r, fill, stroke, lw = 1.5) => {
+          ctx.beginPath();
+          ctx.moveTo(x + r, y);
+          ctx.lineTo(x + w - r, y);
+          ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+          ctx.lineTo(x + w, y + h - r);
+          ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+          ctx.lineTo(x + r, y + h);
+          ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+          ctx.lineTo(x, y + r);
+          ctx.quadraticCurveTo(x, y, x + r, y);
+          ctx.closePath();
+          if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+          if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
+        };
+
+        // 1. 深みのあるスタジアム水面背景
+        const waterGrad = ctx.createLinearGradient(0, 48, W, H - 76);
+        waterGrad.addColorStop(0, "#072b47");
+        waterGrad.addColorStop(0.42, "#0b496e");
+        waterGrad.addColorStop(0.75, "#0e5e82");
+        waterGrad.addColorStop(1, "#072f4d");
+        ctx.fillStyle = waterGrad;
+        ctx.fillRect(0, 0, W, H);
+
+        // 繊細な水面リップル＆水域ガイド
+        ctx.save();
+        ctx.strokeStyle = "rgba(186, 230, 253, 0.08)";
+        ctx.lineWidth = 1;
+        for (let wy = 72; wy < H - 82; wy += 26) {
+          ctx.beginPath();
+          ctx.moveTo(16, wy);
+          ctx.bezierCurveTo(W * 0.3, wy + 4, W * 0.65, wy - 4, W - 16, wy);
+          ctx.stroke();
+        }
+        // ホームストレッチ／バックストレッチ表記
+        ctx.fillStyle = "rgba(186, 230, 253, 0.22)";
+        ctx.font = "900 13px sans-serif";
+        ctx.textAlign = "left";
+        ctx.fillText("◀ BACK STRETCH（出口・バック側）", 26, 74);
+        ctx.fillText("HOME STRETCH（進入・スリット側） ▶", 26, H - 92);
+        ctx.restore();
+
+        // 2. 1マークブイ位置＆戦術ガイドリング
+        const buoyX = 430, buoyY = 308;
+        ctx.save();
+        [52, 98, 148, 198].forEach((rad, idx) => {
+          ctx.strokeStyle = idx === 0 ? "rgba(251, 191, 36, 0.28)" : "rgba(186, 230, 253, 0.14)";
+          ctx.lineWidth = idx === 0 ? 1.5 : 1;
+          ctx.setLineDash([5, 5]);
+          ctx.beginPath();
+          ctx.arc(buoyX, buoyY, rad, -Math.PI * 0.85, Math.PI * 0.55);
+          ctx.stroke();
+        });
+        ctx.setLineDash([]);
+        ctx.restore();
+
+        // リアルな引き波（白波）ゾーン描画（1M外側の旋回帯）
+        ctx.save();
+        for (let wi = 0; wi < 4; wi++) {
+          ctx.strokeStyle = `rgba(240, 249, 255, ${0.22 - wi * 0.045})`;
+          ctx.lineWidth = 10 - wi * 1.8;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.arc(buoyX + 18, buoyY + 4, 72 + wi * 20, -Math.PI * 0.35, Math.PI * 0.32);
+          ctx.stroke();
+        }
+        fillRoundRect(buoyX + 106, buoyY + 54, 86, 20, 10, "rgba(15, 23, 42, 0.65)", "rgba(224, 242, 254, 0.45)", 1);
+        ctx.fillStyle = "#e0f2fe";
+        ctx.font = "bold 10px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("🌊 引き波ゾーン", buoyX + 149, buoyY + 67);
+        ctx.restore();
+
+        // 立体1マークブイ
+        ctx.save();
+        ctx.translate(buoyX, buoyY);
+        ctx.fillStyle = "rgba(186, 230, 253, 0.16)";
+        ctx.beginPath(); ctx.arc(0, 0, 32, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = "rgba(2, 6, 23, 0.45)";
+        ctx.beginPath(); ctx.arc(3, 5, 22, 0, Math.PI * 2); ctx.fill();
+        const br = 21;
+        ctx.fillStyle = "#ffffff";
+        ctx.beginPath(); ctx.arc(0, 0, br, 0, Math.PI * 2); ctx.fill();
         ctx.fillStyle = "#ef4444";
         ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, br, -Math.PI * 0.75, -Math.PI * 0.25); ctx.closePath(); ctx.fill();
         ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, br, Math.PI * 0.25, Math.PI * 0.75); ctx.closePath(); ctx.fill();
-        ctx.strokeStyle = "#0f172a"; ctx.lineWidth = 2.5;
+        ctx.strokeStyle = "#0f172a"; ctx.lineWidth = 2.4;
         ctx.beginPath(); ctx.arc(0, 0, br, 0, Math.PI * 2); ctx.stroke();
         ctx.restore();
 
-        ctx.fillStyle = "#0f172a"; ctx.font = "900 20px sans-serif"; ctx.textAlign = "center";
-        ctx.fillText("1 マーク", buoyX - 52, buoyY + 45);
+        fillRoundRect(buoyX - 88, buoyY - 12, 54, 24, 6, "rgba(15, 23, 42, 0.88)", "#fbbf24", 1.5);
+        ctx.fillStyle = "#fde68a";
+        ctx.font = "900 12px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("1M", buoyX - 61, buoyY + 4);
 
-        const arr = Object.values(courseEval);
-        const ranked = [...arr].sort((a, b) => (b.firstScore * 0.65 + b.placeScore * 0.35) - (a.firstScore * 0.65 + a.placeScore * 0.35));
+        // 3. 風向きコンパス＆水面条件HUD（右上）
+        const windLabelMap = {
+          head: { txt: "向かい風", ang: Math.PI },
+          tail: { txt: "追い風", ang: 0 },
+          cross_l: { txt: "左横風", ang: Math.PI * 0.5 },
+          cross_r: { txt: "右横風", ang: -Math.PI * 0.5 },
+          calm: { txt: "無風", ang: null }
+        };
+        const wInfo = windLabelMap[windDir] || { txt: "無風", ang: null };
+        fillRoundRect(W - 216, 58, 200, stabOn || shortOn ? 54 : 36, 8, "rgba(15, 23, 42, 0.84)", "rgba(56, 189, 248, 0.45)", 1.2);
+        // 風向き矢印
+        ctx.save();
+        ctx.translate(W - 196, 76);
+        ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(0, 0, 11, 0, Math.PI * 2); ctx.stroke();
+        if (wInfo.ang !== null && windSpeed > 0) {
+          ctx.rotate(wInfo.ang);
+          ctx.strokeStyle = "#fbbf24"; ctx.fillStyle = "#fbbf24"; ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.moveTo(-7, 0); ctx.lineTo(6, 0); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(8, 0); ctx.lineTo(2, -4); ctx.lineTo(2, 4); ctx.closePath(); ctx.fill();
+        } else {
+          ctx.fillStyle = "#34d399";
+          ctx.beginPath(); ctx.arc(0, 0, 3, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.restore();
+        ctx.fillStyle = "#f8fafc";
+        ctx.font = "bold 11px sans-serif";
+        ctx.textAlign = "left";
+        ctx.fillText(`${wInfo.txt} ${windSpeed}m ／ 波${waveVal}cm`, W - 178, 80);
+        if (stabOn || shortOn) {
+          ctx.fillStyle = "#fbbf24";
+          ctx.font = "bold 10px sans-serif";
+          ctx.fillText([stabOn ? "🛟安定板" : "", shortOn ? "⏩2周戦" : ""].filter(Boolean).join(" ・ "), W - 178, 100);
+        }
+
+        // 4. 6艇のシナリオ連動ランキング＆軌道計算
+        const allCourses = [1, 2, 3, 4, 5, 6].map(c => courseEval[c]).filter(Boolean);
+        const activeCourses = allCourses.filter(o => !o.isAbsent && !absentSet.has(o.boatId));
+
+        // モード別のバック出口順位を算出
+        const scoreForVisual = (o) => {
+          const base = (o.unifiedWinPct || 0) * 1.4 + (o.firstScore || 0) * 0.55 + (o.placeScore || 0) * 0.35;
+          if (viewMode === "in_escape") {
+            return o.courseNo === 1 ? base + 80 : base;
+          }
+          if (viewMode === "upset") {
+            return o.courseNo === 1 ? base * 0.58 : base + (o.courseNo >= 2 && o.courseNo <= 4 ? 18 : 8);
+          }
+          return base;
+        };
+
+        const rankedActive = [...activeCourses].sort((a, b) => scoreForVisual(b) - scoreForVisual(a));
         const rankMap = {};
-        ranked.forEach((item, idx) => { rankMap[item.courseNo] = idx; });
+        rankedActive.forEach((item, idx) => { rankMap[item.courseNo] = idx; });
 
-        const radiusPriority = arr.map(obj => {
+        // 旋回半径レーン（内→外）
+        const radiusPriority = activeCourses.map(obj => {
           const c = obj.courseNo;
-          let rScore = 20;
-          if (obj.attackType === "sashi") rScore = 10 + c;
-          else if (obj.attackType === "tenkaimachi") rScore = 16 + c * 1.5;
-          else if (c === 1 && obj.attackType === "nige") rScore = 22;
-          else if (obj.attackType === "makurisashi") rScore = 32 + c;
-          else if (obj.attackType === "makuri_nosqueeze") rScore = 43 + c;
-          else if (obj.attackType === "makuri") rScore = 48 + c;
-          else rScore = 56 + c;
-          return { c, rScore };
+          let effType = obj.attackType;
+          if (viewMode === "in_escape" && c === 1) effType = "nige";
+          if (viewMode === "upset" && c === 1) effType = "sotomai";
+          let rScore = 24;
+          if (effType === "sashi") rScore = 10 + c;
+          else if (effType === "tenkaimachi") rScore = 16 + c * 1.4;
+          else if (c === 1 && effType === "nige") rScore = 20;
+          else if (effType === "makurisashi") rScore = 30 + c;
+          else if (effType === "makuri_nosqueeze") rScore = 40 + c;
+          else if (effType === "makuri") rScore = 46 + c;
+          else rScore = 54 + c;
+          return { c, rScore, effType };
         }).sort((a, b) => a.rScore - b.rScore);
 
         const laneMap = {};
-        radiusPriority.forEach((item, idx) => { laneMap[item.c] = idx; });
+        const effTypeMap = {};
+        radiusPriority.forEach((item, idx) => {
+          laneMap[item.c] = idx;
+          effTypeMap[item.c] = item.effType;
+        });
 
         const boatRenderQueue = [];
-        const tList = [0.56, 0.41, 0.50, 0.58, 0.43, 0.52];
+        const tList = [0.55, 0.43, 0.50, 0.57, 0.45, 0.52];
 
         for (let c = 1; c <= 6; c++) {
           const obj = courseEval[c];
+          if (!obj) continue;
+          const isAbs = !!(obj.isAbsent || absentSet.has(obj.boatId));
           const bColor = BOAT_COLORS[obj.boatId] || BOAT_COLORS[1];
-          const cleanName = (obj.b.name || `${obj.boatId}号艇`).split(" ")[0];
+          const cleanName = (obj.b?.name || `${obj.boatId}号艇`).split(" ")[0];
+          const uMark = markSym[userMarksObj.marks?.[obj.boatId] || ""] || "";
+          const startY = 368 + (c - 1) * 41;
+
+          if (isAbs) {
+            boatRenderQueue.push({ c, boatId: obj.boatId, bColor, cleanName, uMark, isAbs: true, startX: 252, startY });
+            continue;
+          }
+
           const rk = rankMap[c] ?? (c - 1);
           const laneIdx = laneMap[c] ?? (c - 1);
+          const effType = effTypeMap[c] || obj.attackType;
 
-          const stOffset = Math.max(-26, Math.min(32, (0.15 - obj.expectedSt) * 400));
-          const startX = 235 + stOffset - (c - 1) * 4;
-          const startY = 374 + (c - 1) * 45;
-          const endAngle = -Math.PI * (0.90 - laneIdx * 0.018);
-          const leadAdvance = (2.5 - rk) * 18;
-          const endX = (490 + laneIdx * 56) + Math.cos(endAngle) * leadAdvance;
-          const endY = (248 - laneIdx * 35) + Math.sin(endAngle) * leadAdvance;
+          const stOffset = Math.max(-24, Math.min(30, (0.15 - (obj.expectedSt || 0.15)) * 380));
+          const startX = 252 + stOffset - (c - 1) * 3.5;
 
-          const p0x = startX + 34, p0y = startY;
-          const p3x = endX - Math.cos(endAngle) * 34, p3y = endY - Math.sin(endAngle) * 34;
+          // 出口位置（重なり防止のためレーン間隔とリード差を綺麗に制御）
+          const endAngle = -Math.PI * (0.93 - laneIdx * 0.015);
+          const leadX = (2.5 - rk) * 32;
+          const endX = Math.max(150, Math.min(545, 450 + laneIdx * 34 - leadX));
+          const endY = Math.max(106, Math.min(276, 258 - laneIdx * 28));
+
+          const p0x = startX + 32, p0y = startY;
+          const p3x = endX - Math.cos(endAngle) * 32, p3y = endY - Math.sin(endAngle) * 32;
 
           let cp1x, cp1y, cp2x, cp2y;
-          if (obj.attackType === "tenkaimachi") {
-            cp1x = 510 + laneIdx * 45; cp1y = startY - 25 - (c - 1) * 4;
-            cp2x = 520 + laneIdx * 48; cp2y = endY + 35 + laneIdx * 6;
-          } else if (obj.attackType === "makuri") {
-            cp1x = 535 + (c - 1) * 46; cp1y = startY - 38 - (c - 1) * 8;
-            cp2x = 573 + laneIdx * 54; cp2y = endY + 22 + laneIdx * 6;
-          } else if (obj.attackType === "makuri_nosqueeze") {
-            cp1x = 575 + (c - 1) * 55; cp1y = startY + 2;
-            cp2x = 598 + laneIdx * 55; cp2y = endY + 18 + laneIdx * 6;
+          if (effType === "sashi" || effType === "tenkaimachi") {
+            cp1x = 500 + laneIdx * 36; cp1y = startY - 22 - (c - 1) * 4;
+            cp2x = 505 + laneIdx * 38; cp2y = endY + 34 + laneIdx * 5;
+          } else if (effType === "makuri") {
+            cp1x = 550 + (c - 1) * 42; cp1y = startY - 36 - (c - 1) * 6;
+            cp2x = 585 + laneIdx * 42; cp2y = endY + 20 + laneIdx * 5;
+          } else if (effType === "makurisashi") {
+            cp1x = 528 + (c - 1) * 38; cp1y = startY - 18 - (c - 1) * 5;
+            cp2x = 545 + laneIdx * 40; cp2y = endY + 26 + laneIdx * 6;
           } else {
-            cp1x = 545 + (c - 1) * 54; cp1y = startY - 4 - (c - 1) * 6;
-            cp2x = 577 + laneIdx * 56; cp2y = endY + 28 + laneIdx * 8;
+            cp1x = 535 + (c - 1) * 42; cp1y = startY - 8 - (c - 1) * 5;
+            cp2x = 565 + laneIdx * 42; cp2y = endY + 26 + laneIdx * 6;
           }
 
           const t = tList[c - 1] || 0.50;
@@ -4153,45 +4345,166 @@ const UIManager = {
           const midAngle = Math.atan2(dydt, dxdt);
 
           let atkShort = "先マイ";
-          if (obj.attackType === "makuri") atkShort = "絞りまくり";
-          else if (obj.attackType === "makuri_nosqueeze") atkShort = "絞らない捲";
-          else if (obj.attackType === "makurisashi") atkShort = "まくり差";
-          else if (obj.attackType === "sashi") atkShort = "差し";
-          else if (obj.attackType === "tenkaimachi") atkShort = "展開待(内差)";
-          else if (obj.attackType === "sotomai") atkShort = "外マイ";
+          if (effType === "makuri") atkShort = "絞り捲り";
+          else if (effType === "makuri_nosqueeze") atkShort = "ツケマイ";
+          else if (effType === "makurisashi") atkShort = "まくり差";
+          else if (effType === "sashi") atkShort = "差し";
+          else if (effType === "tenkaimachi") atkShort = "展開待ち";
+          else if (effType === "sotomai") atkShort = "外マイ";
 
           boatRenderQueue.push({
-            c, boatId: obj.boatId, bColor, cleanName, atkShort, rk, laneIdx,
+            c, boatId: obj.boatId, bColor, cleanName, uMark, atkShort, rk, laneIdx, isAbs: false,
+            isKado: c === kadoCourse, expectedSt: obj.expectedSt || 0.15,
             startX, startY, p0x, p0y, cp1x, cp1y, cp2x, cp2y, p3x, p3y, midX, midY, midAngle, endX, endY, endAngle
           });
         }
 
-        boatRenderQueue.forEach(item => {
+        // 5. 軌道ベジェ曲線＋矢印ヘッド描画（上位2艇はグロー強調）
+        boatRenderQueue.filter(x => !x.isAbs).forEach(item => {
           ctx.save();
-          if (item.boatId === 1 || item.boatId === 5) {
-            ctx.strokeStyle = "rgba(15, 23, 42, 0.45)"; ctx.lineWidth = 6.2; ctx.lineCap = "round";
-            ctx.beginPath(); ctx.moveTo(item.p0x, item.p0y); ctx.bezierCurveTo(item.cp1x, item.cp1y, item.cp2x, item.cp2y, item.p3x, item.p3y); ctx.stroke();
-          }
-          ctx.strokeStyle = item.bColor.line; ctx.lineWidth = 4.2; ctx.lineCap = "round";
-          ctx.beginPath(); ctx.moveTo(item.p0x, item.p0y); ctx.bezierCurveTo(item.cp1x, item.cp1y, item.cp2x, item.cp2y, item.p3x, item.p3y); ctx.stroke();
+          // 外側ダークコントラスト縁取り
+          ctx.strokeStyle = item.rk === 0 ? "rgba(251, 191, 36, 0.55)" : "rgba(2, 6, 23, 0.55)";
+          ctx.lineWidth = item.rk === 0 ? 8.2 : 6.4;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(item.p0x, item.p0y);
+          ctx.bezierCurveTo(item.cp1x, item.cp1y, item.cp2x, item.cp2y, item.p3x, item.p3y);
+          ctx.stroke();
+
+          // メイン艇色ライン
+          ctx.strokeStyle = item.boatId === 2 ? "#94a3b8" : item.bColor.line;
+          ctx.lineWidth = item.rk <= 1 ? 4.4 : 3.4;
+          ctx.beginPath();
+          ctx.moveTo(item.p0x, item.p0y);
+          ctx.bezierCurveTo(item.cp1x, item.cp1y, item.cp2x, item.cp2y, item.p3x, item.p3y);
+          ctx.stroke();
+
+          // 進行方向矢印ヘッド（出口手前）
+          const ax = item.p3x, ay = item.p3y, ang = item.endAngle;
+          ctx.fillStyle = item.boatId === 2 ? "#cbd5e1" : item.bColor.line;
+          ctx.beginPath();
+          ctx.moveTo(ax + Math.cos(ang) * 7, ay + Math.sin(ang) * 7);
+          ctx.lineTo(ax + Math.cos(ang + 2.5) * 10, ay + Math.sin(ang + 2.5) * 10);
+          ctx.lineTo(ax + Math.cos(ang - 2.5) * 10, ay + Math.sin(ang - 2.5) * 10);
+          ctx.closePath();
+          ctx.fill();
           ctx.restore();
         });
 
+        // 6. 進入側（左下）ボート＆整列ラベル描画
         boatRenderQueue.forEach(item => {
-          if (courseEval[item.courseNo]?.isAbsent) return;
-          drawClassicBoatIcon(ctx, item.startX, item.startY, 0.66, item.boatId, 0, 1.0, "");
-          ctx.fillStyle = "#0f172a"; ctx.font = "900 13px sans-serif"; ctx.textAlign = "right";
-          ctx.fillText(`${item.c}C ${item.cleanName} (${item.atkShort})`, item.startX - 42, item.startY + 4);
+          if (item.isAbs) {
+            fillRoundRect(16, item.startY - 12, 188, 24, 5, "rgba(30, 27, 46, 0.85)", "rgba(244, 63, 94, 0.5)", 1);
+            ctx.fillStyle = "#fda4af";
+            ctx.font = "bold 11px sans-serif";
+            ctx.textAlign = "left";
+            ctx.fillText(`${item.c}C ${item.boatId}号艇 ${item.cleanName}【欠場】`, 24, item.startY + 4);
+            return;
+          }
+          drawClassicBoatIcon(ctx, item.startX, item.startY, 0.60, item.boatId, 0, 1.0, "");
+          const pillW = 196;
+          fillRoundRect(16, item.startY - 12, pillW, 24, 5, "rgba(15, 23, 42, 0.86)", item.isKado ? "#f59e0b" : "rgba(148, 163, 184, 0.35)", item.isKado ? 1.5 : 1);
+          // 枠色チップ
+          ctx.fillStyle = item.bColor.body;
+          ctx.fillRect(20, item.startY - 8, 14, 16);
+          ctx.fillStyle = item.bColor.numText;
+          ctx.font = "900 10px monospace";
+          ctx.textAlign = "center";
+          ctx.fillText(String(item.boatId), 27, item.startY + 4);
+
+          ctx.fillStyle = "#f8fafc";
+          ctx.font = "bold 11px sans-serif";
+          ctx.textAlign = "left";
+          const mkPrefix = item.uMark ? `${item.uMark}` : "";
+          ctx.fillText(`${item.c}C ${mkPrefix}${item.cleanName}`, 39, item.startY + 4);
+
+          // 戦法バッジ
+          ctx.fillStyle = item.isKado ? "#fcd34d" : "#7dd3fc";
+          ctx.font = "bold 10px sans-serif";
+          ctx.textAlign = "right";
+          ctx.fillText(item.isKado ? `🔥カド･${item.atkShort}` : item.atkShort, 16 + pillW - 6, item.startY + 4);
         });
 
-        boatRenderQueue.forEach(item => {
-          drawClassicBoatIcon(ctx, item.midX, item.midY, 0.62, item.boatId, item.midAngle, 0.40, "");
+        // 7. 旋回頂点ゴースト艇（ターン時の傾き表現）
+        boatRenderQueue.filter(x => !x.isAbs).forEach(item => {
+          drawClassicBoatIcon(ctx, item.midX, item.midY, 0.56, item.boatId, item.midAngle, 0.36, "");
         });
 
+        // 8. バックストレッチ出口艇（順位バッジ ①〜⑥＋選手名＋印）
         const rankCircles = ["①", "②", "③", "④", "⑤", "⑥"];
-        boatRenderQueue.forEach(item => {
-          drawClassicBoatIcon(ctx, item.endX, item.endY, 0.68, item.boatId, item.endAngle, 1.0, item.cleanName, rankCircles[item.rk] || "");
+        boatRenderQueue.filter(x => !x.isAbs).forEach(item => {
+          const dispLabel = item.uMark ? `${item.uMark}${item.cleanName}` : item.cleanName;
+          drawClassicBoatIcon(ctx, item.endX, item.endY, 0.66, item.boatId, item.endAngle, 1.0, dispLabel, rankCircles[item.rk] || "");
         });
+
+        // 9. 上部ブロードキャスト・ヘッダーバー
+        ctx.fillStyle = "#090f1e";
+        ctx.fillRect(0, 0, W, 48);
+        const topBarGrad = ctx.createLinearGradient(0, 0, W, 0);
+        topBarGrad.addColorStop(0, "#38bdf8");
+        topBarGrad.addColorStop(0.5, "#f59e0b");
+        topBarGrad.addColorStop(1, "#f43f5e");
+        ctx.fillStyle = topBarGrad;
+        ctx.fillRect(0, 0, W, 4);
+
+        const gStr = raceGrade === "ippan" ? "一般" : raceGrade;
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "900 16px sans-serif";
+        ctx.textAlign = "left";
+        ctx.fillText(`🌀 ${venue.name} ${raceNo}R（${gStr}）1マーク展開図`, 16, 31);
+
+        // 表示モードバッジ
+        fillRoundRect(334, 13, 152, 24, 12, "rgba(15, 23, 42, 0.95)", modeBadgeColor, 1.5);
+        ctx.fillStyle = "#f8fafc";
+        ctx.font = "bold 11px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(modeBadgeText, 410, 29);
+
+        // 自信度＆逃げ率
+        fillRoundRect(W - 442, 13, 128, 24, 6, "#1e293b", "#f59e0b", 1.2);
+        ctx.fillStyle = "#fcd34d";
+        ctx.font = "900 11px monospace";
+        ctx.textAlign = "center";
+        ctx.fillText(`自信度 ${conf.rank} (${conf.score}pt)`, W - 378, 29);
+
+        ctx.fillStyle = "#e2e8f0";
+        ctx.font = "bold 13px sans-serif";
+        ctx.textAlign = "right";
+        ctx.fillText(`🟦逃げ ${inPct}%  ｜  🟥非イン ${nonInPct}%`, W - 16, 30);
+
+        // 10. 下部タクティカル・フッター（展開1行要約＋推奨フォーメーション＋ブランド）
+        ctx.fillStyle = "#090f1e";
+        ctx.fillRect(0, H - 76, W, 76);
+        ctx.strokeStyle = "rgba(56, 189, 248, 0.35)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.moveTo(0, H - 76); ctx.lineTo(W, H - 76); ctx.stroke();
+
+        const top1 = rankedActive[0];
+        const top2 = rankedActive[1];
+        const top3 = rankedActive[2];
+        const top1Name = top1 ? (top1.b?.name || "").split(" ")[0] : "";
+        const top2Name = top2 ? (top2.b?.name || "").split(" ")[0] : "";
+        const top3Name = top3 ? (top3.b?.name || "").split(" ")[0] : "";
+
+        const storyLine = isUpsetVisual
+          ? `💬 展開ポイント：${top1?.courseNo || 3}C ${top1?.boatId || 3}号艇(${top1Name})の攻めが1Mを突破！${top2?.boatId || 4}号艇・${top3?.boatId || 2}号艇の連動浮上に注目。`
+          : `💬 展開ポイント：1C ${courseEval[1]?.boatId || 1}号艇が先マイ押し切り本線。バック出口は ${top2?.boatId || 2}号艇(${top2Name})・${top3?.boatId || 3}号艇(${top3Name})の追走争い。`;
+
+        ctx.fillStyle = "#f8fafc";
+        ctx.font = "bold 13px sans-serif";
+        ctx.textAlign = "left";
+        ctx.fillText(storyLine, 16, H - 48);
+
+        const formTxt = conf.recommendedFormation || `${top1?.boatId || 1}-${top2?.boatId || 2}${top3?.boatId || 3}-全`;
+        ctx.fillStyle = "#34d399";
+        ctx.font = "bold 12px monospace";
+        ctx.fillText(`📐 推奨フォーメーション：${formTxt}   ｜   出口想定：①${top1?.boatId || "-"} → ②${top2?.boatId || "-"} → ③${top3?.boatId || "-"}`, 16, H - 20);
+
+        ctx.fillStyle = "#38bdf8";
+        ctx.font = "bold 12px sans-serif";
+        ctx.textAlign = "right";
+        ctx.fillText("🎓 ぼーとだいがくせい  @Boatrace__daisu", W - 16, H - 20);
+
         ctx.restore();
       }
 
